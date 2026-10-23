@@ -60,8 +60,8 @@ class FrequencyRangeUiTest {
         compose.onNodeWithContentDescription("Edit Example range profile").performClick()
         compose.onNodeWithTag("frequency_min_7", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("frequency_max_7", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Cluster 7 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
-        compose.onNodeWithContentDescription("Cluster 7 maximum").performSemanticsAction(SemanticsActions.SetProgress) { it(5f) }
+        compose.onNodeWithContentDescription("Cluster 7 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(3f) }
+        compose.onNodeWithContentDescription("Cluster 7 maximum").performSemanticsAction(SemanticsActions.SetProgress) { it(6f) }
         compose.onNodeWithContentDescription("Cluster 7 governor").performClick()
         compose.onNodeWithText("performance", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Save", useUnmergedTree = true).performClick()
@@ -72,7 +72,7 @@ class FrequencyRangeUiTest {
             assertEquals("msm-adreno-tz", saved!!.controls.gpuGovernor)
         }
         compose.onNodeWithContentDescription("Edit Example range profile").performClick()
-        compose.onAllNodesWithText("1.25–2.48 GHz", useUnmergedTree = true).onLast().assertIsDisplayed()
+        assertCpuEndpoints(7, "1.25 GHz", "2.48 GHz")
         compose.onNodeWithText("Governor: performance ▾", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -81,26 +81,35 @@ class FrequencyRangeUiTest {
         compose.onNodeWithContentDescription("Edit Example range profile").performClick()
         val width = compose.onNodeWithTag("frequency_range_7", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
         compose.onNodeWithTag("frequency_min_7", useUnmergedTree = true).performTouchInput {
-            swipe(center, center + Offset(width / 6f, 0f), durationMillis = 500)
+            swipe(center, center + Offset(width / 7f, 0f), durationMillis = 500)
         }
         screenshot("minimum-drag-dark.png")
-        compose.onNodeWithText("1.25–1.84 GHz", useUnmergedTree = true).assertIsDisplayed()
+        assertCpuEndpoints(7, "1.25 GHz", "1.84 GHz")
         compose.onNodeWithTag("frequency_max_7", useUnmergedTree = true).performTouchInput {
-            swipe(center, center + Offset(width / 6f, 0f), durationMillis = 500)
+            swipe(center, center + Offset(width / 7f, 0f), durationMillis = 500)
         }
-        compose.onAllNodesWithText("1.25–2.48 GHz", useUnmergedTree = true).onLast().assertIsDisplayed()
+        assertCpuEndpoints(7, "1.25 GHz", "2.48 GHz")
         compose.onNodeWithText("Cancel", useUnmergedTree = true).performClick()
         compose.runOnIdle { assertNull(saved) }
         compose.onNodeWithContentDescription("Edit Example range profile").performClick()
-        compose.onAllNodesWithText("941 MHz–1.84 GHz", useUnmergedTree = true).onLast().assertIsDisplayed()
+        assertCpuEndpoints(7, "941 MHz", "1.84 GHz")
     }
 
-    @Test fun minimumsCannotCrossMaximumsAndResetKeepsTheMaximum() {
+    @Test fun minimumsCannotCrossMaximumsAndSlidingToStockKeepsTheMaximum() {
         mainScreen()
         compose.onNodeWithContentDescription("Edit Example range profile").performClick()
-        compose.onNodeWithContentDescription("Cluster 7 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(6f) }
-        compose.onNodeWithText("1.84–1.84 GHz", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithTag("minimum_auto_7").performClick()
+        compose.onNodeWithContentDescription("Cluster 7 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(100f) }
+        assertCpuEndpoints(7, "1.84 GHz", "1.84 GHz")
+        // Reopen the saved equal-endpoint profile before switching from accessibility input to touch.
+        compose.onNodeWithText("Save", useUnmergedTree = true).performClick()
+        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        assertCpuEndpoints(7, "1.84 GHz", "1.84 GHz")
+        val width = compose.onNodeWithTag("frequency_range_7", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+        compose.onNodeWithTag("frequency_min_7", useUnmergedTree = true).performTouchInput {
+            swipe(center, center - Offset(width * 0.8f, 0f), durationMillis = 500)
+        }
+        assertCpuEndpoints(7, "Stock", "1.84 GHz")
+        compose.onNodeWithText("Reset minimum", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Save", useUnmergedTree = true).performClick()
         compose.runOnIdle {
             assertFalse(saved!!.controls.minFrequencies.containsKey(7))
@@ -142,7 +151,7 @@ class FrequencyRangeUiTest {
                 }
             }
         }
-        compose.onNodeWithContentDescription("Cluster 0 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+        compose.onNodeWithContentDescription("Cluster 0 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(3f) }
         screenshot("compact-tuner-dark.png")
         compose.onNodeWithText("Apply", useUnmergedTree = true).performClick()
         compose.runOnIdle {
@@ -180,9 +189,48 @@ class FrequencyRangeUiTest {
             }
         }
         compose.onNodeWithTag("frequency_range_0", useUnmergedTree = true).assertWidthIsAtLeast(280.dp)
-        compose.onNodeWithText("595 MHz–1.46 GHz", useUnmergedTree = true).assertIsDisplayed()
+        assertCpuEndpoints(0, "595 MHz", "1.46 GHz")
         compose.onNodeWithTag("frequency_min_0", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("frequency_max_0", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun stockEndpointsSurviveSavingWithoutClearingGovernors() {
+        mainScreen()
+        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        compose.onNodeWithContentDescription("Cluster 7 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        compose.onNodeWithContentDescription("Cluster 7 maximum").performSemanticsAction(SemanticsActions.SetProgress) { it(100f) }
+        assertCpuEndpoints(7, "Stock", "Stock")
+        screenshot("stock-endpoints-dark.png")
+        compose.onNodeWithText("Save", useUnmergedTree = true).performClick()
+        compose.runOnIdle {
+            assertFalse(saved!!.controls.minFrequencies.containsKey(7))
+            assertEquals(3_187_200, saved!!.maxFrequencies[7])
+            assertEquals(initial.currentControls.cpuGovernors, saved!!.controls.cpuGovernors)
+        }
+        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        assertCpuEndpoints(7, "Stock", "Stock")
+    }
+
+    @Test fun lowestExplicitMinimumRemainsSelectableNextToStock() {
+        val policy = initial.policies.first()
+        var maximum by mutableStateOf(initial.currentValues.getValue(policy.id))
+        var minimum by mutableStateOf<Int?>(null)
+        compose.setContent {
+            ClusterTuneTheme(darkTheme = true) {
+                TunerPolicyCard(policy, maximum, { maximum = it }, selectedMinimum = minimum,
+                    onRangeChanged = { low, high -> minimum = low; maximum = high })
+            }
+        }
+        assertCpuEndpoints(0, "Stock", "1.46 GHz")
+        compose.onNodeWithContentDescription("Cluster 0 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+        assertCpuEndpoints(0, "307 MHz", "1.46 GHz")
+        compose.runOnIdle { assertEquals(307_200, minimum) }
+        compose.onNodeWithContentDescription("Cluster 0 maximum").performSemanticsAction(SemanticsActions.SetProgress) { it(100f) }
+        assertCpuEndpoints(0, "307 MHz", "Stock")
+        compose.runOnIdle { assertEquals(307_200, minimum) }
+        compose.onNodeWithContentDescription("Cluster 0 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        assertCpuEndpoints(0, "Stock", "Stock")
+        compose.runOnIdle { assertNull(minimum); assertEquals(policy.selectableMaxFreq, maximum) }
     }
 
     @Test fun darkModeScreenshots() {
@@ -192,6 +240,14 @@ class FrequencyRangeUiTest {
         screenshot("profile-editor-dark.png")
         compose.onNodeWithContentDescription("Cluster 7 governor").performClick()
         screenshot("governor-menu-dark.png")
+    }
+
+    private fun assertCpuEndpoints(id: Int, minimum: String, maximum: String) {
+        val min = compose.onNodeWithTag("frequency_min_value_$id", useUnmergedTree = true)
+            .assertTextEquals("min: $minimum").assertIsDisplayed()
+        val max = compose.onNodeWithTag("frequency_max_value_$id", useUnmergedTree = true)
+            .assertTextEquals("max: $maximum").assertIsDisplayed()
+        assertTrue("Minimum should be above maximum", min.fetchSemanticsNode().boundsInRoot.bottom <= max.fetchSemanticsNode().boundsInRoot.top)
     }
 
     private fun screenshot(name: String) {

@@ -67,8 +67,10 @@ internal fun TunerPolicyCard(
         .distinct().sorted().ifEmpty { listOf(policy.selectableMaxFreq) }
     val supported = if (onRangeChanged == null) maximums else
         (maximums + policy.minimumCandidates).filter { it > 0 && it <= policy.selectableMaxFreq }.distinct().sorted()
+    // The extra left stop is Stock. Keep the lowest explicit floor selectable beside it.
+    val rangeOffset = if (onRangeChanged != null) 1 else 0
     val displaySelectedValue = policy.clampToWritableMax(selectedValue)
-    val currentIndex = supported.indexOf(displaySelectedValue).takeIf { it >= 0 } ?: supported.lastIndex
+    val currentIndex = (supported.indexOf(displaySelectedValue).takeIf { it >= 0 } ?: supported.lastIndex) + rangeOffset
     TunerFrequencyCard(
         title = "Cluster ${policy.id}",
         actualLabel = formatFrequency(
@@ -78,36 +80,41 @@ internal fun TunerPolicyCard(
             displayAsPercent = displayFrequenciesAsPercent,
             showStockLabel = false,
         ),
-        selectedLabel = if (selectedMinimum != null) formatCpuRange(selectedMinimum, displaySelectedValue, policy, displayFrequenciesAsPercent) else formatFrequency(
+        selectedMinimumLabel = if (onRangeChanged != null) {
+            selectedMinimum?.let {
+                formatFrequency(it, policy = policy, displayAsPercent = displayFrequenciesAsPercent, showStockLabel = false)
+            } ?: "Stock"
+        } else null,
+        selectedLabel = formatFrequency(
             displaySelectedValue,
             boosted = false,
             policy = policy,
             displayAsPercent = displayFrequenciesAsPercent,
         ),
         valueIndex = currentIndex,
-        maxIndex = supported.lastIndex,
+        maxIndex = supported.lastIndex + rangeOffset,
         onIndexChange = { index -> onValueChanged(supported[index]) },
         compactMode = compactMode,
-        minimumIndex = if (onRangeChanged != null) supported.indexOf(selectedMinimum ?: supported.first()).coerceIn(0, currentIndex) else null,
+        minimumIndex = if (onRangeChanged != null) {
+            selectedMinimum?.let {
+                (supported.indexOf(it).coerceAtLeast(0) + rangeOffset).coerceAtMost(currentIndex)
+            } ?: 0
+        } else null,
         onRangeChange = { minimum, maximum ->
-            val previousIndex = supported.indexOf(selectedMinimum ?: supported.first()).coerceIn(0, currentIndex)
-            val newMinimum = if (selectedMinimum == null && minimum == previousIndex) null else supported[minimum]
+            val newMinimum = if (minimum == 0) null else supported[minimum - rangeOffset]
+            // Stock is only a minimum stop. Maximums start at the first writable frequency.
+            val requestedMaximum = supported[(maximum - rangeOffset).coerceAtLeast(0)]
             // Some kernels advertise an additional repair floor which is not a selectable maximum.
-            val newMaximum = maximums.firstOrNull { it >= supported[maximum] } ?: maximums.last()
+            val newMaximum = maximums.firstOrNull { it >= requestedMaximum } ?: maximums.last()
             onRangeChanged?.invoke(newMinimum, newMaximum)
         },
-        rangeLabel = selectedMinimum != null,
+        hasExplicitMinimum = selectedMinimum != null,
         minimumLabel = "Cluster ${policy.id} minimum",
         maximumLabel = "Cluster ${policy.id} maximum",
         tagId = policy.id.toString(),
-        footer = if (onRangeChanged != null || (policy.availableGovernors.isNotEmpty() && onGovernorChanged != null)) ({
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (onRangeChanged != null) TextButton(
-                    onClick = { onRangeChanged(null, displaySelectedValue) },
-                    modifier = Modifier.testTag("minimum_auto_${policy.id}"),
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                ) { Text(if (selectedMinimum == null) "Minimum: Auto" else "Reset minimum", style = MaterialTheme.typography.labelSmall) }
-                if (policy.availableGovernors.isNotEmpty() && onGovernorChanged != null) GovernorPicker(
+        footer = if (policy.availableGovernors.isNotEmpty() && onGovernorChanged != null) ({
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                GovernorPicker(
                     selected = selectedGovernor, available = policy.availableGovernors, onSelected = onGovernorChanged,
                     label = "Cluster ${policy.id} governor",
                 )
@@ -126,15 +133,16 @@ private fun TunerFrequencyCard(
     onIndexChange: (Int) -> Unit,
     compactMode: Boolean,
     minimumIndex: Int? = null,
+    selectedMinimumLabel: String? = null,
     onRangeChange: (Int, Int) -> Unit = { _, _ -> },
-    rangeLabel: Boolean = false,
+    hasExplicitMinimum: Boolean = false,
     minimumLabel: String = "Minimum",
     maximumLabel: String = "Maximum",
     tagId: String = "frequency",
     footer: (@Composable () -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val stock = valueIndex >= maxIndex && !rangeLabel
+    val stock = valueIndex >= maxIndex && !hasExplicitMinimum
     val sliderColor = if (stock) colorScheme.onSurfaceVariant.copy(alpha = 0.58f) else colorScheme.primary
     CtRowSurface(
         minimumHeight = 62.dp,
@@ -157,7 +165,7 @@ private fun TunerFrequencyCard(
                     tightRow -> 84.dp
                     else -> 96.dp
                 }
-                val valueColumnWidth = if (minimumIndex != null) 132.dp else when {
+                val valueColumnWidth = if (minimumIndex != null) 112.dp else when {
                     veryTightRow -> 58.dp
                     tightRow -> 66.dp
                     else -> 76.dp
@@ -173,7 +181,7 @@ private fun TunerFrequencyCard(
                             enabled = maxIndex > 0,
                             minimumLabel = minimumLabel, maximumLabel = maximumLabel,
                             minimumTag = "frequency_min_$tagId", maximumTag = "frequency_max_$tagId",
-                            stock = stock && !rangeLabel,
+                            stock = stock && !hasExplicitMinimum,
                             modifier = sliderModifier.testTag("frequency_range_$tagId"),
                         )
                     } else {
@@ -210,16 +218,32 @@ private fun TunerFrequencyCard(
                             )
                         }
                         if (!stackedRange) frequencyControl(Modifier.weight(1f))
-                        androidx.compose.material3.Text(
-                            text = selectedLabel,
+                        Column(
                             modifier = Modifier.width(valueColumnWidth),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = sliderColor,
-                            textAlign = TextAlign.End,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            if (selectedMinimumLabel != null) Text(
+                                text = "min: $selectedMinimumLabel",
+                                modifier = Modifier.fillMaxWidth().testTag("frequency_min_value_$tagId"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = sliderColor,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (selectedMinimumLabel != null) "max: $selectedLabel" else selectedLabel,
+                                modifier = Modifier.fillMaxWidth().testTag("frequency_max_value_$tagId"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = sliderColor,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     if (stackedRange) frequencyControl(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
                     footer?.invoke()
