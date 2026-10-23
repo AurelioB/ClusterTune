@@ -369,7 +369,8 @@ class ClusterTuneHostClient(
             val observedMin = p.readLong()
             val selectable = p.readLong()
             val current = p.readLong()
-            CpuDomain(id, min, max, null, candidates, supported, stock, observed, observedMin, selectable, current)
+            CpuDomain(id, min, max, null, candidates, supported, stock, observed, observedMin, selectable, current,
+                p.readString(), readGovernorList(p))
         }
         val gpuFlag = p.readInt()
         require(gpuFlag == 0 || gpuFlag == 1) { "invalid GPU presence flag" }
@@ -390,6 +391,8 @@ class ClusterTuneHostClient(
                 observedMin = p.readLong(),
                 selectableMax = p.readLong(),
                 currentMax = p.readLong(),
+                governorPath = p.readString(),
+                availableGovernors = readGovernorList(p),
             )
         } else {
             null
@@ -407,7 +410,9 @@ class ClusterTuneHostClient(
         val gpu = if (gpuFlag == 1) p.readLong() else null
         val gpuMin = if (gpuFlag == 1) decodeOptionalHostValue(p.readLong()) else null
         val gpuCur = if (gpuFlag == 1) decodeOptionalHostValue(p.readLong()) else null
-        return HostState(cpus, mins, currents, gpu, gpuMin, gpuCur)
+        val governors = List(count) { readOptionalGovernor(p) }
+        val gpuGovernor = readOptionalGovernor(p)
+        return HostState(cpus, mins, currents, gpu, gpuMin, gpuCur, governors, gpuGovernor)
     }
     fun applyProfile(request: ApplyRequest): Result<HostState> = call(
         HostProtocol.APPLY_PROFILE,
@@ -583,6 +588,14 @@ class ClusterTuneHostClient(
             .invoke(null, serviceName) as? IBinder
     }.getOrNull()
 
+    private fun readGovernorList(parcel: Parcel): List<String> = List(readCount(parcel, 64, "governors")) {
+        requireNotNull(readOptionalGovernor(parcel)) { "missing supported governor" }
+    }
+
+    private fun readOptionalGovernor(parcel: Parcel): String? = parcel.readString()?.also {
+        require(governorNamePattern.matches(it)) { "invalid governor name" }
+    }
+
     private fun writeApplyRequest(parcel: Parcel, request: ApplyRequest) {
         require(request.cpuMax.size in 1..64) { "invalid CPU domain count" }
         require(request.cpuIds.size == request.cpuMax.size) { "CPU domain IDs are required" }
@@ -602,6 +615,17 @@ class ClusterTuneHostClient(
         parcel.writeString(request.gpuMaxPath)
         parcel.writeLong(request.stabilizedStockCeiling ?: -1L)
         parcel.writeInt(if (request.maximumsOnly) 1 else 0)
+        require(request.cpuMin.isEmpty() || request.cpuMin.size == request.cpuMax.size)
+        require(request.cpuGovernors.isEmpty() || request.cpuGovernors.size == request.cpuMax.size)
+        request.cpuMax.indices.forEach { index ->
+            parcel.writeLong(request.cpuMin.getOrNull(index) ?: -1L)
+            request.cpuGovernors.getOrNull(index).also { governor ->
+                require(governor == null || governorNamePattern.matches(governor))
+                parcel.writeString(governor)
+            }
+        }
+        require(request.gpuGovernor == null || governorNamePattern.matches(request.gpuGovernor))
+        parcel.writeString(request.gpuGovernor)
     }
 
     private fun writeSessionId(parcel: Parcel, sessionId: String?, nullable: Boolean) {

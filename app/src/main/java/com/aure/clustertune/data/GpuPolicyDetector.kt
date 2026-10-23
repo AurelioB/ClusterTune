@@ -75,6 +75,9 @@ class GpuPolicyDetector(
             supportedFrequenciesHz = available,
             hardwareMinFrequencyHz = minimum ?: available.minOrNull(),
             minimumCandidatesHz = (listOfNotNull(minimum) + available).distinct().sorted(),
+            governorPath = governorDirectory(path).let { "$it/governor" }.takeIf { !readText(it).isNullOrBlank() && !readText("${governorDirectory(path)}/available_governors").isNullOrBlank() },
+            availableGovernors = parseGovernorNames(readText("${governorDirectory(path)}/available_governors")),
+            currentGovernor = readText("${governorDirectory(path)}/governor"),
         )
     }
 
@@ -97,8 +100,13 @@ class GpuPolicyDetector(
             supportedFrequenciesHz = available,
             hardwareMinFrequencyHz = candidates.minOrNull(),
             minimumCandidatesHz = candidates.distinct().sorted(),
+            governorPath = "$path/governor".takeIf { !readText(it).isNullOrBlank() && !readText("$path/available_governors").isNullOrBlank() },
+            availableGovernors = parseGovernorNames(readText("$path/available_governors")),
+            currentGovernor = readText("$path/governor"),
         )
     }
+
+    private fun governorDirectory(path: String): String = if (!readText("$path/devfreq/governor").isNullOrBlank()) "$path/devfreq" else path
 
     private fun isExcluded(path: String): Boolean {
         val name = path.substringAfterLast('/').lowercase()

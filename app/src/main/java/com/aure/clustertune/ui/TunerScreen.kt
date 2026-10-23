@@ -119,6 +119,7 @@ import com.aure.clustertune.model.AppProfileAssignment
 import com.aure.clustertune.model.CpuPolicyInfo
 import com.aure.clustertune.model.InstalledAppInfo
 import com.aure.clustertune.model.MIN_AUTO_TUNE_TARGET_FPS
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.PerformanceProfile
 import com.aure.clustertune.model.ProfileStateResolver
 import com.aure.clustertune.model.ProfileSource
@@ -170,7 +171,7 @@ fun MainTunerScreen(
     launchableApps: List<InstalledAppInfo>,
     recentActiveApps: List<InstalledAppInfo>,
     visibleAppSnapshot: VisibleAppSnapshot = VisibleAppSnapshot.Empty,
-    onSaveAppProfileAssignment: (String, String, String?, Map<Int, Int>, Int?, Int?) -> Unit,
+    onSaveAppProfileAssignment: (String, String, String?, Map<Int, Int>, Int?, Int?, ProfileControls) -> Unit,
     onDeleteAppProfileAssignment: (String) -> Unit,
     onRefreshInstalledApps: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -319,12 +320,12 @@ fun MainTunerScreen(
                     onApplyProfile = { profile, _ ->
                         // Named profiles carry their CPU and GPU values in profile storage.
                         // Keep the assignment declarative so later profile edits are picked up.
-                        onSaveAppProfileAssignment(app.packageName, app.label, profile.id, emptyMap(), null, null)
+                        onSaveAppProfileAssignment(app.packageName, app.label, profile.id, emptyMap(), null, null, ProfileControls())
                         showAppAssignmentDialog = false
                     },
                     onApplyCurrent = { customState, profile, customValues, _ ->
                         if (profile != null) {
-                            onSaveAppProfileAssignment(app.packageName, app.label, profile.id, emptyMap(), null, null)
+                            onSaveAppProfileAssignment(app.packageName, app.label, profile.id, emptyMap(), null, null, ProfileControls())
                         } else if (customValues == null && customState.currentGpuMaxFrequencyHz == null) {
                             onDeleteAppProfileAssignment(app.packageName)
                         } else {
@@ -335,6 +336,7 @@ fun MainTunerScreen(
                                 customValues ?: emptyMap(),
                                 customState.currentGpuMaxFrequencyHz,
                                 null,
+                                customState.currentControls,
                             )
                         }
                         showAppAssignmentDialog = false
@@ -351,7 +353,7 @@ fun MainTunerScreen(
                                 onDeleteAppProfileAssignment(app.packageName)
                             }
                             profile != null -> {
-                                onSaveAppProfileAssignment(app.packageName, app.label, profile.id, emptyMap(), null, null)
+                                onSaveAppProfileAssignment(app.packageName, app.label, profile.id, emptyMap(), null, null, ProfileControls())
                             }
                             autoTuneTargetFps != null -> {
                                 onSaveAppProfileAssignment(
@@ -361,6 +363,7 @@ fun MainTunerScreen(
                                     emptyMap(),
                                     null,
                                     autoTuneTargetFps,
+                                    ProfileControls(),
                                 )
                             }
                             else -> {
@@ -371,6 +374,7 @@ fun MainTunerScreen(
                                     customValues ?: emptyMap(),
                                     customGpu,
                                     null,
+                                    ProfileControls(),
                                 )
                             }
                         }
@@ -398,6 +402,7 @@ fun MainTunerScreen(
                         policy.id to (state.actualValues[policy.id] ?: policy.currentMaxFreq)
                     },
                     gpuMaxFrequencyHz = state.actualGpuMaxFrequencyHz,
+                    controls = state.appliedControls,
                     source = ProfileSource.VIRTUAL,
                     isEditable = true,
                     isDeletable = false,
@@ -415,8 +420,8 @@ fun MainTunerScreen(
             creatingNewProfile = profileId == NEW_PROFILE_DIALOG_ID,
             manualMode = profileId == ProfileStateResolver.MANUAL_PROFILE_ID,
             onDismiss = { dialogProfileId = null },
-            onSave = { name, values, gpuValue ->
-                val editedState = state.copy(currentValues = values, currentGpuMaxFrequencyHz = gpuValue)
+            onSave = { name, values, gpuValue, controls ->
+                val editedState = state.copy(currentValues = values, currentGpuMaxFrequencyHz = gpuValue, currentControls = controls)
                 when {
                     profileId == NEW_PROFILE_DIALOG_ID -> onCreateProfile(name, editedState)
                     profileId == ProfileStateResolver.MANUAL_PROFILE_ID -> onApplyCurrent(editedState)
@@ -519,14 +524,17 @@ fun CompactOverlayScreen(
             ?: state.currentGpuMaxFrequencyHz
     }
     var stagedGpuValue by remember(contextPackageName, initialGpuValue) { mutableStateOf(initialGpuValue) }
+    val initialControls = assignment?.takeIf { it.isCustom }?.customControls
+        ?: profiles.firstOrNull { it.id == assignment?.profileId }?.controls ?: state.currentControls
+    var stagedControls by remember(contextPackageName, initialControls) { mutableStateOf(initialControls) }
     var customDraft by remember(contextPackageName, assignment?.profileId, assignment?.customMaxFrequencies) {
         mutableStateOf(assignment?.isCustom == true || (assignment == null && state.isManualSelection))
     }
     // Keep the preset selection derived from the complete staged values. This also
     // handles opening the overlay with values that already match a named profile.
-    LaunchedEffect(stagedCustomValues, stagedGpuValue, state.policies, state.gpuPolicy, profiles) {
+    LaunchedEffect(stagedCustomValues, stagedGpuValue, stagedControls, state.policies, state.gpuPolicy, profiles) {
         val matchingProfile = stagedProfile?.takeIf { profile ->
-            profileMatchesStagedValues(stagedCustomValues, profile, state, stagedGpuValue)
+            profileMatchesStagedValues(stagedCustomValues, profile, state, stagedGpuValue, stagedControls)
         } ?: listOfNotNull(
             assignment?.profileId,
             state.selectedDisplayProfileId,
@@ -534,10 +542,10 @@ fun CompactOverlayScreen(
             state.lastAppliedDisplayProfileId,
         ).asSequence().mapNotNull { id -> profiles.firstOrNull { it.id == id } }
             .firstOrNull { profile ->
-                profileMatchesStagedValues(stagedCustomValues, profile, state, stagedGpuValue)
+                profileMatchesStagedValues(stagedCustomValues, profile, state, stagedGpuValue, stagedControls)
             }
         ?: profiles.firstOrNull { profile ->
-            profileMatchesStagedValues(stagedCustomValues, profile, state, stagedGpuValue)
+            profileMatchesStagedValues(stagedCustomValues, profile, state, stagedGpuValue, stagedControls)
         }
         if (matchingProfile != null) {
             if (stagedProfile?.id != matchingProfile.id || customDraft) {
@@ -680,6 +688,7 @@ fun CompactOverlayScreen(
                             onClick = {
                                 stagedProfile = profile
                                 stagedCustomValues = profile.maxFrequencies
+                            stagedControls = profile.controls
                                 stagedGpuValue = profile.gpuMaxFrequencyHz ?: state.currentGpuMaxFrequencyHz
                                 customDraft = false
                                 onApplyProfile(profile, appProfileEnabled)
@@ -701,6 +710,7 @@ fun CompactOverlayScreen(
                     ProfileChipSelector(
                         state = state.copy(
                             currentValues = stagedCustomValues,
+                            currentControls = stagedControls,
                             currentGpuMaxFrequencyHz = stagedGpuValue,
                             activeDisplayProfileId = null,
                             lastAppliedDisplayProfileId = null,
@@ -711,6 +721,7 @@ fun CompactOverlayScreen(
                             stagedProfile = profile
                             customDraft = false
                             stagedCustomValues = profile.maxFrequencies
+                            stagedControls = profile.controls
                             stagedGpuValue = profile.gpuMaxFrequencyHz ?: state.currentGpuMaxFrequencyHz
                         },
                         onClearSelection = {
@@ -723,12 +734,13 @@ fun CompactOverlayScreen(
                         compact = true,
                     )
                     PolicyEditorSection(
-                        state = state.copy(currentValues = stagedCustomValues, currentGpuMaxFrequencyHz = stagedGpuValue),
+                        state = state.copy(currentValues = stagedCustomValues, currentGpuMaxFrequencyHz = stagedGpuValue, currentControls = stagedControls),
                         displayFrequenciesAsPercent = displayFrequenciesAsPercent,
                         onPolicyValueChange = { policy, value ->
                             stagedCustomValues = stagedCustomValues + (policy.id to value)
                         },
                         onGpuValueChange = { stagedGpuValue = it },
+                        onControlsChange = { stagedControls = it },
                         compactMode = true,
                     )
                 }
@@ -772,7 +784,7 @@ fun CompactOverlayScreen(
                     Button(
                         onClick = {
                             onApplyCurrent(
-                                state.copy(currentValues = stagedCustomValues, currentGpuMaxFrequencyHz = stagedGpuValue),
+                                state.copy(currentValues = stagedCustomValues, currentGpuMaxFrequencyHz = stagedGpuValue, currentControls = stagedControls),
                                 stagedProfile.takeUnless { customDraft },
                                 stagedCustomValues.takeIf { customDraft },
                                 appProfileEnabled,
@@ -923,12 +935,14 @@ internal fun profileMatchesStagedValues(
     profile: PerformanceProfile,
     state: TunerState,
     gpuValue: Int?,
+    controls: ProfileControls = state.currentControls,
 ): Boolean = ProfileStateResolver.matchesProfile(
     values,
     profile,
     state.policies,
     state.gpuPolicy,
     gpuValue,
+    controls,
 )
 
 @Composable
@@ -1279,6 +1293,7 @@ private fun CurrentFrequenciesCard(
                 gpuPolicy = gpuPolicy,
                 gpuValue = gpuValue,
                 formatTargets = false,
+                controls = state.appliedControls,
                 modifier = Modifier.weight(1f),
             )
             CompositionLocalProvider(
@@ -2446,6 +2461,7 @@ private fun ProfileListRow(
                 gpuPolicy = gpuPolicy,
                 gpuValue = gpuValue,
                 forceNumeric = profile.id == ProfileStateResolver.STOCK_PROFILE_ID,
+                controls = profile.controls,
             )
             }
         }
@@ -2565,6 +2581,7 @@ private fun InlineFrequencyMetadata(
     gpuValue: Int? = null,
     formatTargets: Boolean = true,
     forceNumeric: Boolean = false,
+    controls: ProfileControls = ProfileControls(),
 ) {
     val policiesById = policies.associateBy { it.id }
     Row(
@@ -2594,7 +2611,9 @@ private fun InlineFrequencyMetadata(
                 )
                 val policy = policiesById[policyId]
                 Text(
-                    text = if (forceNumeric) {
+                    text = if (controls.minFrequencies[policyId] != null) {
+                        formatCpuRange(controls.minFrequencies.getValue(policyId), value, policy, displayAsPercent)
+                    } else if (forceNumeric) {
                         formatFrequency(
                             value,
                             boosted = policy?.isBoosted(value) == true,
@@ -2765,6 +2784,7 @@ private fun PolicyEditorSection(
     displayFrequenciesAsPercent: Boolean,
     onPolicyValueChange: (CpuPolicyInfo, Int) -> Unit,
     onGpuValueChange: (Int) -> Unit = {},
+    onControlsChange: (ProfileControls) -> Unit = {},
     compactMode: Boolean,
 ) {
     if (state.policies.isEmpty()) {
@@ -2778,6 +2798,13 @@ private fun PolicyEditorSection(
             selectedValue = state.currentValues[policy.id] ?: policy.currentMaxFreq,
             actualValue = state.actualValues[policy.id] ?: policy.currentMaxFreq,
             onValueChanged = { onPolicyValueChange(policy, it) },
+            selectedMinimum = state.currentControls.minFrequencies[policy.id],
+            onRangeChanged = { minimum, maximum ->
+                onControlsChange(state.currentControls.withMinimum(policy.id, minimum))
+                onPolicyValueChange(policy, maximum)
+            },
+            selectedGovernor = state.currentControls.cpuGovernors[policy.id],
+            onGovernorChanged = { onControlsChange(state.currentControls.withGovernor(policy.id, it)) },
             compactMode = compactMode,
             displayFrequenciesAsPercent = displayFrequenciesAsPercent,
         )
@@ -2788,6 +2815,8 @@ private fun PolicyEditorSection(
             selectedValue = state.currentGpuMaxFrequencyHz ?: gpuPolicy.currentMaxFrequencyHz,
             actualValue = state.actualGpuMaxFrequencyHz ?: gpuPolicy.currentMaxFrequencyHz,
             onValueChanged = onGpuValueChange,
+            selectedGovernor = state.currentControls.gpuGovernor,
+            onGovernorChanged = { onControlsChange(state.currentControls.copy(gpuGovernor = it)) },
             compactMode = compactMode,
         )
     }
@@ -2801,7 +2830,7 @@ private fun ProfileEditorDialog(
     creatingNewProfile: Boolean,
     manualMode: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, Map<Int, Int>, Int?) -> Unit,
+    onSave: (String, Map<Int, Int>, Int?, ProfileControls) -> Unit,
     onDelete: () -> Unit,
 ) {
     val initialValues = remember(profile?.id, creatingNewProfile, manualMode, baseState.actualValues) {
@@ -2821,6 +2850,9 @@ private fun ProfileEditorDialog(
                 ?: if (creatingNewProfile || manualMode) baseState.actualGpuMaxFrequencyHz else null,
         )
     }
+    var editedControls by remember(profile?.id, creatingNewProfile, manualMode) {
+        mutableStateOf(if (creatingNewProfile || manualMode) baseState.appliedControls else profile?.controls ?: ProfileControls())
+    }
     var showDeleteConfirmation by remember(profile?.id) { mutableStateOf(false) }
     val colorScheme = MaterialTheme.colorScheme
 
@@ -2831,6 +2863,7 @@ private fun ProfileEditorDialog(
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
+                    .testTag("profile_editor_body")
                     .padding(horizontal = 18.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -2862,6 +2895,13 @@ private fun ProfileEditorDialog(
                             onValueChanged = { editedValue ->
                                 editedValues = editedValues + (policy.id to editedValue)
                             },
+                            selectedMinimum = editedControls.minFrequencies[policy.id],
+                            onRangeChanged = { minimum, maximum ->
+                                editedControls = editedControls.withMinimum(policy.id, minimum)
+                                editedValues = editedValues + (policy.id to maximum)
+                            },
+                            selectedGovernor = editedControls.cpuGovernors[policy.id],
+                            onGovernorChanged = { editedControls = editedControls.withGovernor(policy.id, it) },
                             compactMode = true,
                             displayFrequenciesAsPercent = displayFrequenciesAsPercent,
                         )
@@ -2872,6 +2912,8 @@ private fun ProfileEditorDialog(
                             selectedValue = editedGpuValue ?: gpuPolicy.currentMaxFrequencyHz,
                             actualValue = baseState.actualGpuMaxFrequencyHz ?: gpuPolicy.currentMaxFrequencyHz,
                             onValueChanged = { editedGpuValue = it },
+                            selectedGovernor = editedControls.gpuGovernor,
+                            onGovernorChanged = { editedControls = editedControls.copy(gpuGovernor = it) },
                             compactMode = true,
                         )
                     }
@@ -2917,9 +2959,9 @@ private fun ProfileEditorDialog(
                         Button(
                             onClick = {
                                 if (manualMode) {
-                                    onSave(profile?.name.orEmpty(), editedValues, editedGpuValue)
+                                    onSave(profile?.name.orEmpty(), editedValues, editedGpuValue, editedControls)
                                 } else {
-                                    onSave(profileName, editedValues, editedGpuValue)
+                                    onSave(profileName, editedValues, editedGpuValue, editedControls)
                                 }
                             },
                             modifier = Modifier.height(30.dp),

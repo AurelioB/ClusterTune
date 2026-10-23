@@ -3,7 +3,7 @@ package com.aure.clustertune.root.host
 /** Private wire contract between ClusterTune and its persistent privileged host. */
 object HostProtocol {
     const val DESCRIPTOR = "com.aure.clustertune.root.host.IClusterTuneHost"
-    const val VERSION = 15
+    const val VERSION = 16
     const val SERVICE_PREFIX = "clustertune.host."
     const val PING = 1
     const val HOST_IDENTITY = 2
@@ -50,6 +50,8 @@ data class CpuDomain(
     val observedMin: Long,
     val selectableMax: Long = stockMax,
     val currentMax: Long = observedMax,
+    val governorPath: String? = null,
+    val availableGovernors: List<String> = emptyList(),
 )
 
 data class GpuDomain(
@@ -63,6 +65,8 @@ data class GpuDomain(
     val observedMin: Long = 0L,
     val selectableMax: Long = stockMax,
     val currentMax: Long = observedMax,
+    val governorPath: String? = null,
+    val availableGovernors: List<String> = emptyList(),
 )
 
 data class HostCapabilities(val cpus: List<CpuDomain>, val gpu: GpuDomain?)
@@ -73,6 +77,8 @@ data class HostState(
     val gpuMax: Long?,
     val gpuMin: Long? = null,
     val gpuCurrent: Long? = null,
+    val cpuGovernors: List<String?> = emptyList(),
+    val gpuGovernor: String? = null,
 )
 
 data class HostSnapshot(val capabilities: HostCapabilities, val state: HostState, val epoch: Long)
@@ -86,6 +92,9 @@ data class ApplyRequest(
     val gpuMaxPath: String? = null,
     val stabilizedStockCeiling: Long? = null,
     val maximumsOnly: Boolean = false,
+    val cpuMin: List<Long?> = emptyList(),
+    val cpuGovernors: List<String?> = emptyList(),
+    val gpuGovernor: String? = null,
 )
 
 /** Dispatches a profile transaction through the mutation policy carried on the wire. */

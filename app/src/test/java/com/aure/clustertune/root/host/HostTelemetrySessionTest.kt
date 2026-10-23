@@ -198,7 +198,7 @@ class HostTelemetrySessionTest {
 
     @Test
     fun `protocol exposes telemetry transactions with the current host generation`() {
-        assertEquals(15, HostProtocol.VERSION)
+        assertEquals(16, HostProtocol.VERSION)
         assertEquals(17, HostProtocol.START_TELEMETRY_SESSION)
         assertEquals(18, HostProtocol.READ_TELEMETRY_SESSION)
         assertEquals(19, HostProtocol.STOP_TELEMETRY_SESSION)

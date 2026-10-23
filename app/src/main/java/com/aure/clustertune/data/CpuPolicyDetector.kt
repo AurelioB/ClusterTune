@@ -75,6 +75,9 @@ class CpuPolicyDetector(
             scalingMinPath = scalingMinPath,
             hardwareMinFreq = hardwareMinFreq,
             minimumCandidates = minimumCandidates.distinct().sorted(),
+            governorPath = "$policyPath/scaling_governor".takeIf { !readText(it).isNullOrBlank() && !readText("$policyPath/scaling_available_governors").isNullOrBlank() },
+            availableGovernors = parseGovernorNames(readText("$policyPath/scaling_available_governors")),
+            currentGovernor = readText("$policyPath/scaling_governor"),
         )
     }
 

@@ -16,4 +16,7 @@ data class CpuPolicyInfo(
     val hardwareMinFreq: Int = minFreq,
     /** Ordered minimum values to try when a vendor rejects the nominal floor. */
     val minimumCandidates: List<Int> = listOf(hardwareMinFreq),
+    val governorPath: String? = null,
+    val availableGovernors: List<String> = emptyList(),
+    val currentGovernor: String? = null,
 )

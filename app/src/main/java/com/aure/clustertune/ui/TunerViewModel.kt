@@ -12,6 +12,7 @@ import com.aure.clustertune.model.AppColorSource
 import com.aure.clustertune.model.AppProfileAssignment
 import com.aure.clustertune.model.AppSettings
 import com.aure.clustertune.model.InstalledAppInfo
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.PerformanceProfile
 import com.aure.clustertune.model.ProfileStateResolver
 import com.aure.clustertune.model.ProfileSource
@@ -136,6 +137,7 @@ class TunerViewModel(
                     selectedValues = profile.maxFrequencies,
                     gpuPolicy = snapshot.gpuPolicy,
                     selectedGpuMaxFrequencyHz = profile.gpuMaxFrequencyHz,
+                    controls = profile.controls,
                     isReset = profile.id == ProfileStateResolver.STOCK_PROFILE_ID,
                     appliedDisplayProfileId = profile.id,
                     manualRequestToken = manualRequestToken,
@@ -197,6 +199,7 @@ class TunerViewModel(
                 selectedValues = state.currentValues,
                 gpuPolicy = state.gpuPolicy,
                 selectedGpuMaxFrequencyHz = state.currentGpuMaxFrequencyHz,
+                controls = state.currentControls,
                 isReset = appliedProfile?.id == ProfileStateResolver.STOCK_PROFILE_ID,
                 appliedDisplayProfileId = appliedProfile?.id ?: ProfileStateResolver.MANUAL_PROFILE_ID,
                 manualRequestToken = manualRequestToken,
@@ -242,7 +245,7 @@ class TunerViewModel(
                 transientError.value = "Profile name already exists"
                 return@launch
             }
-            repository.createUserProfile(trimmedName, state.currentValues, state.currentGpuMaxFrequencyHz)
+            repository.createUserProfile(trimmedName, state.currentValues, state.currentGpuMaxFrequencyHz, state.currentControls)
             transientMessage.value = "Saved profile \"$trimmedName\""
             transientError.value = null
         }
@@ -259,7 +262,7 @@ class TunerViewModel(
                 transientError.value = "Profile name already exists"
                 return@launch
             }
-            repository.updateProfile(profileId, trimmedName, state.currentValues, state.currentGpuMaxFrequencyHz)
+            repository.updateProfile(profileId, trimmedName, state.currentValues, state.currentGpuMaxFrequencyHz, state.currentControls)
             transientMessage.value = "Updated profile \"$trimmedName\""
             transientError.value = null
         }
@@ -280,6 +283,7 @@ class TunerViewModel(
         customMaxFrequencies: Map<Int, Int> = emptyMap(),
         customGpuMaxFrequencyHz: Int? = null,
         autoTuneTargetFps: Int? = null,
+        customControls: ProfileControls = ProfileControls(),
     ) {
         viewModelScope.launch {
             repository.saveAppProfileAssignment(
@@ -290,6 +294,7 @@ class TunerViewModel(
                     customMaxFrequencies = customMaxFrequencies,
                     customGpuMaxFrequencyHz = customGpuMaxFrequencyHz,
                     autoTuneTargetFps = autoTuneTargetFps,
+                    customControls = customControls,
                 ),
             )
             transientMessage.value = "Saved app profile for $appLabel"
@@ -304,6 +309,7 @@ class TunerViewModel(
         customMaxFrequencies: Map<Int, Int> = emptyMap(),
         customGpuMaxFrequencyHz: Int? = null,
         autoTuneTargetFps: Int? = null,
+        customControls: ProfileControls = ProfileControls(),
     ) {
         repository.saveAppProfileAssignment(
             AppProfileAssignment(
@@ -313,6 +319,7 @@ class TunerViewModel(
                 customMaxFrequencies = customMaxFrequencies,
                 customGpuMaxFrequencyHz = customGpuMaxFrequencyHz,
                 autoTuneTargetFps = autoTuneTargetFps,
+                customControls = customControls,
             ),
         )
     }

@@ -198,6 +198,7 @@ public final class ClusterTuneHostEntry {
         final RealHostFilesystem filesystem;
         final HostApplyEngine engine;
         final HostMinimumProtection minimumProtection;
+        final HostGovernorSettings governorSettings;
         final HostDeadlineTask maintenance;
         volatile HostAutoSessionController autoController;
         volatile HostTelemetrySessionController telemetryController;
@@ -212,6 +213,7 @@ public final class ClusterTuneHostEntry {
             this.filesystem = new RealHostFilesystem();
             this.engine = new HostApplyEngine(filesystem);
             this.minimumProtection = HostMinimumProtection.createIfSupported(filesystem, owner);
+            this.governorSettings = HostGovernorSettings.createIfSupported(filesystem, owner);
             this.maintenance = new HostDeadlineTask(this, this::maintenanceTick);
             attachInterface(this, HostProtocol.DESCRIPTOR);
         }
@@ -244,6 +246,7 @@ public final class ClusterTuneHostEntry {
         private HostCapabilities ensureCapabilities() {
             capabilities = capabilities == null ? discover() : capabilities;
             if (minimumProtection != null) minimumProtection.recoverOrThrow(capabilities);
+            if (governorSettings != null) governorSettings.recoverOrThrow(capabilities);
             return capabilities;
         }
 
@@ -300,9 +303,11 @@ public final class ClusterTuneHostEntry {
         }
 
         private boolean releaseProfileMinimums() {
-            if (minimumProtection == null) return true;
+            if (minimumProtection == null && governorSettings == null) return true;
             try {
-                minimumProtection.releaseOrThrow(ensureCapabilities());
+                HostCapabilities discovered = ensureCapabilities();
+                if (minimumProtection != null) minimumProtection.releaseOrThrow(discovered);
+                if (governorSettings != null) governorSettings.releaseOrThrow(discovered);
                 return true;
             } catch (Throwable failure) {
                 log("CPU minimum permission recovery pending: " + failure);
@@ -459,6 +464,7 @@ public final class ClusterTuneHostEntry {
                 }
             }
             if (minimumProtection != null) minimumProtection.close();
+            if (governorSettings != null) governorSettings.close();
             IBinder currentLease;
             IBinder.DeathRecipient currentDeath;
             synchronized (this) {
@@ -588,7 +594,9 @@ public final class ClusterTuneHostEntry {
                             ApplyRequest request = readApplyRequest(data, discovered);
                             HostAutoSessionSnapshot stopped = stopAutoForExternalApply("automatic session preempted by profile apply");
                             requireCompleteRestoration(stopped);
-                            if (minimumProtection != null) {
+                            if (governorSettings != null) {
+                                governorSettings.applyOrThrow(engine, minimumProtection, discovered, request);
+                            } else if (minimumProtection != null) {
                                 minimumProtection.applyOrThrow(engine, discovered, request);
                             } else {
                                 HostProfileApplyDispatcher.applyOrThrow(engine, discovered, request);
@@ -794,7 +802,9 @@ public final class ClusterTuneHostEntry {
                             stable,
                             observedMin,
                             selectable,
-                            current));
+                            current,
+                            governorPath(policy, "scaling_governor", "scaling_available_governors"),
+                            HostDiscovery.governors(readText(new File(policy, "scaling_available_governors")))));
                 }
             }
 
@@ -836,7 +846,9 @@ public final class ClusterTuneHostEntry {
                     stable,
                     observedMin,
                     frequencies.isEmpty() ? stable : max(frequencies, 0L),
-                    current);
+                    current,
+                    gpuGovernorPath(kgsl),
+                    gpuGovernors(kgsl));
         }
 
         private GpuDomain discoverDevfreqGpu() {
@@ -871,9 +883,30 @@ public final class ClusterTuneHostEntry {
                         stable,
                         readLong(minPath),
                         frequencies.isEmpty() ? stable : max(frequencies, 0L),
-                        current);
+                        current,
+                        gpuGovernorPath(entry),
+                        gpuGovernors(entry));
             }
             return null;
+        }
+
+        private String governorPath(File directory, String name, String available) {
+            File path = new File(directory, name);
+            return path.isFile() && !HostDiscovery.governors(readText(new File(directory, available))).isEmpty() ? path.getPath() : null;
+        }
+
+        private File gpuGovernorDirectory(File directory) {
+            return new File(directory, "devfreq/governor").isFile() ? new File(directory, "devfreq") : directory;
+        }
+        private String gpuGovernorPath(File directory) {
+            return governorPath(gpuGovernorDirectory(directory), "governor", "available_governors");
+        }
+        private List<String> gpuGovernors(File directory) {
+            return HostDiscovery.governors(readText(new File(gpuGovernorDirectory(directory), "available_governors")));
+        }
+        private void writeGovernors(Parcel reply, List<String> governors) {
+            reply.writeInt(governors.size());
+            for (String governor : governors) reply.writeString(governor);
         }
 
         private int gpuCandidateRank(String name) {
@@ -931,7 +964,19 @@ public final class ClusterTuneHostEntry {
             if (gpuPath != null && gpuPath.length() > HostProtocol.MAX_METADATA_LENGTH) {
                 throw new IllegalArgumentException("GPU path is too long");
             }
-            return new ApplyRequest(max, gpu, reset, ids, gpuId, gpuPath, stabilized > 0 ? stabilized : null, maximumsOnly);
+            ArrayList<Long> minimums = new ArrayList<>(count);
+            ArrayList<String> governors = new ArrayList<>(count);
+            for (int index = 0; index < count; index++) {
+                long minimum = data.readLong();
+                if (minimum != -1L && minimum <= 0L) throw new IllegalArgumentException("invalid CPU minimum");
+                minimums.add(minimum == -1L ? null : minimum);
+                String governor = data.readString();
+                if (governor != null && !governor.matches("[A-Za-z0-9_-]{1,64}")) throw new IllegalArgumentException("invalid CPU governor");
+                governors.add(governor);
+            }
+            String gpuGovernor = data.readString();
+            if (gpuGovernor != null && !gpuGovernor.matches("[A-Za-z0-9_-]{1,64}")) throw new IllegalArgumentException("invalid GPU governor");
+            return new ApplyRequest(max, gpu, reset, ids, gpuId, gpuPath, stabilized > 0 ? stabilized : null, maximumsOnly, minimums, governors, gpuGovernor);
         }
 
         private void writeCapabilities(Parcel reply, HostCapabilities value) {
@@ -957,6 +1002,8 @@ public final class ClusterTuneHostEntry {
                 reply.writeLong(cpu.getObservedMin());
                 reply.writeLong(cpu.getSelectableMax());
                 reply.writeLong(cpu.getCurrentMax());
+                reply.writeString(cpu.getGovernorPath());
+                writeGovernors(reply, cpu.getAvailableGovernors());
             }
             reply.writeInt(value.getGpu() == null ? 0 : 1);
             if (value.getGpu() != null) {
@@ -974,6 +1021,8 @@ public final class ClusterTuneHostEntry {
                 reply.writeLong(gpu.getObservedMin());
                 reply.writeLong(gpu.getSelectableMax());
                 reply.writeLong(gpu.getCurrentMax());
+                reply.writeString(gpu.getGovernorPath());
+                writeGovernors(reply, gpu.getAvailableGovernors());
             }
         }
 
@@ -1019,6 +1068,17 @@ public final class ClusterTuneHostEntry {
                         liveKgslMinPowerLevel));
                 reply.writeLong(gpu.getCurPath() == null ? -1 : readLong(new File(gpu.getCurPath())));
             }
+            writeLiveGovernors(reply, value);
+        }
+
+        private String governorValue(String path) {
+            if (path == null) return null;
+            String value = readText(new File(path)).trim();
+            return value.matches("[A-Za-z0-9_-]{1,64}") ? value : null;
+        }
+        private void writeLiveGovernors(Parcel reply, HostCapabilities value) {
+            for (CpuDomain cpu : value.getCpus()) reply.writeString(governorValue(cpu.getGovernorPath()));
+            reply.writeString(value.getGpu() == null ? null : governorValue(value.getGpu().getGovernorPath()));
         }
 
         private void writeAutoCapabilities(Parcel reply, HostAutoCapabilities value) {
@@ -1105,6 +1165,8 @@ public final class ClusterTuneHostEntry {
                 reply.writeLong(value.getGpuMin() == null ? -1L : value.getGpuMin());
                 reply.writeLong(value.getGpuCurrent() == null ? -1L : value.getGpuCurrent());
             }
+            for (int index = 0; index < count; index++) reply.writeString(index < value.getCpuGovernors().size() ? value.getCpuGovernors().get(index) : null);
+            reply.writeString(value.getGpuGovernor());
         }
 
         private void writeOptionalInt(Parcel reply, Integer value) {

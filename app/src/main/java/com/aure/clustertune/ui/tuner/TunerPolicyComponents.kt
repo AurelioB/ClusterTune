@@ -16,6 +16,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import com.aure.clustertune.ui.designsystem.component.CtRangeSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -47,8 +58,15 @@ internal fun TunerPolicyCard(
     compactMode: Boolean = false,
     displayFrequenciesAsPercent: Boolean = false,
     actualValue: Int = selectedValue,
+    selectedMinimum: Int? = null,
+    onRangeChanged: ((Int?, Int) -> Unit)? = null,
+    selectedGovernor: String? = null,
+    onGovernorChanged: ((String?) -> Unit)? = null,
 ) {
-    val supported = policy.supportedFrequencies.filter { it <= policy.selectableMaxFreq }.ifEmpty { listOf(policy.selectableMaxFreq) }
+    val maximums = policy.supportedFrequencies.filter { it > 0 && it <= policy.selectableMaxFreq }
+        .distinct().sorted().ifEmpty { listOf(policy.selectableMaxFreq) }
+    val supported = if (onRangeChanged == null) maximums else
+        (maximums + policy.minimumCandidates).filter { it > 0 && it <= policy.selectableMaxFreq }.distinct().sorted()
     val displaySelectedValue = policy.clampToWritableMax(selectedValue)
     val currentIndex = supported.indexOf(displaySelectedValue).takeIf { it >= 0 } ?: supported.lastIndex
     TunerFrequencyCard(
@@ -60,7 +78,7 @@ internal fun TunerPolicyCard(
             displayAsPercent = displayFrequenciesAsPercent,
             showStockLabel = false,
         ),
-        selectedLabel = formatFrequency(
+        selectedLabel = if (selectedMinimum != null) formatCpuRange(selectedMinimum, displaySelectedValue, policy, displayFrequenciesAsPercent) else formatFrequency(
             displaySelectedValue,
             boosted = false,
             policy = policy,
@@ -70,6 +88,31 @@ internal fun TunerPolicyCard(
         maxIndex = supported.lastIndex,
         onIndexChange = { index -> onValueChanged(supported[index]) },
         compactMode = compactMode,
+        minimumIndex = if (onRangeChanged != null) supported.indexOf(selectedMinimum ?: supported.first()).coerceIn(0, currentIndex) else null,
+        onRangeChange = { minimum, maximum ->
+            val previousIndex = supported.indexOf(selectedMinimum ?: supported.first()).coerceIn(0, currentIndex)
+            val newMinimum = if (selectedMinimum == null && minimum == previousIndex) null else supported[minimum]
+            // Some kernels advertise an additional repair floor which is not a selectable maximum.
+            val newMaximum = maximums.firstOrNull { it >= supported[maximum] } ?: maximums.last()
+            onRangeChanged?.invoke(newMinimum, newMaximum)
+        },
+        rangeLabel = selectedMinimum != null,
+        minimumLabel = "Cluster ${policy.id} minimum",
+        maximumLabel = "Cluster ${policy.id} maximum",
+        tagId = policy.id.toString(),
+        footer = if (onRangeChanged != null || (policy.availableGovernors.isNotEmpty() && onGovernorChanged != null)) ({
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (onRangeChanged != null) TextButton(
+                    onClick = { onRangeChanged(null, displaySelectedValue) },
+                    modifier = Modifier.testTag("minimum_auto_${policy.id}"),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                ) { Text(if (selectedMinimum == null) "Minimum: Auto" else "Reset minimum", style = MaterialTheme.typography.labelSmall) }
+                if (policy.availableGovernors.isNotEmpty() && onGovernorChanged != null) GovernorPicker(
+                    selected = selectedGovernor, available = policy.availableGovernors, onSelected = onGovernorChanged,
+                    label = "Cluster ${policy.id} governor",
+                )
+            }
+        }) else null,
     )
 }
 
@@ -82,9 +125,16 @@ private fun TunerFrequencyCard(
     maxIndex: Int,
     onIndexChange: (Int) -> Unit,
     compactMode: Boolean,
+    minimumIndex: Int? = null,
+    onRangeChange: (Int, Int) -> Unit = { _, _ -> },
+    rangeLabel: Boolean = false,
+    minimumLabel: String = "Minimum",
+    maximumLabel: String = "Maximum",
+    tagId: String = "frequency",
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val stock = valueIndex >= maxIndex
+    val stock = valueIndex >= maxIndex && !rangeLabel
     val sliderColor = if (stock) colorScheme.onSurfaceVariant.copy(alpha = 0.58f) else colorScheme.primary
     CtRowSurface(
         minimumHeight = 62.dp,
@@ -107,55 +157,72 @@ private fun TunerFrequencyCard(
                     tightRow -> 84.dp
                     else -> 96.dp
                 }
-                val valueColumnWidth = when {
+                val valueColumnWidth = if (minimumIndex != null) 132.dp else when {
                     veryTightRow -> 58.dp
                     tightRow -> 66.dp
                     else -> 76.dp
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 62.dp)
-                        .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(horizontalGap),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
-                        modifier = Modifier.width(labelColumnWidth),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        androidx.compose.material3.Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                val stackedRange = veryTightRow && minimumIndex != null
+                val frequencyControl: @Composable (Modifier) -> Unit = { sliderModifier ->
+                    if (minimumIndex != null) {
+                        CtRangeSlider(
+                            value = minimumIndex.toFloat()..valueIndex.toFloat(),
+                            onValueChange = { range -> onRangeChange(range.start.roundToInt().coerceIn(0, maxIndex), range.endInclusive.roundToInt().coerceIn(0, maxIndex)) },
+                            valueRange = 0f..maxIndex.coerceAtLeast(1).toFloat(),
+                            steps = (maxIndex - 1).coerceAtLeast(0),
+                            enabled = maxIndex > 0,
+                            minimumLabel = minimumLabel, maximumLabel = maximumLabel,
+                            minimumTag = "frequency_min_$tagId", maximumTag = "frequency_max_$tagId",
+                            stock = stock && !rangeLabel,
+                            modifier = sliderModifier.testTag("frequency_range_$tagId"),
                         )
+                    } else {
+                        TunerFrequencySlider(valueIndex, maxIndex, onIndexChange, sliderModifier)
+                    }
+                }
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 62.dp)
+                            .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(horizontalGap),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = if (stackedRange) Modifier.weight(1f) else Modifier.width(labelColumnWidth),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            androidx.compose.material3.Text(
+                                text = "Now $actualLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.84f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!stackedRange) frequencyControl(Modifier.weight(1f))
                         androidx.compose.material3.Text(
-                            text = "Now $actualLabel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.84f),
+                            text = selectedLabel,
+                            modifier = Modifier.width(valueColumnWidth),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = sliderColor,
+                            textAlign = TextAlign.End,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    TunerFrequencySlider(
-                        valueIndex = valueIndex,
-                        maxIndex = maxIndex,
-                        onIndexChange = onIndexChange,
-                        modifier = Modifier.weight(1f),
-                    )
-                    androidx.compose.material3.Text(
-                        text = selectedLabel,
-                        modifier = Modifier.width(valueColumnWidth),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = sliderColor,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (stackedRange) frequencyControl(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                    footer?.invoke()
                 }
             }
         }
@@ -258,6 +325,8 @@ internal fun TunerGpuPolicyCard(
     actualValue: Int = selectedValue,
     onValueChanged: (Int) -> Unit,
     compactMode: Boolean = false,
+    selectedGovernor: String? = null,
+    onGovernorChanged: ((String?) -> Unit)? = null,
 ) {
     val supported = policy.supportedFrequenciesHz.filter { it <= policy.selectableMaxFrequencyHz }
         .ifEmpty { listOf(policy.selectableMaxFrequencyHz) }.distinct().sorted()
@@ -274,7 +343,35 @@ internal fun TunerGpuPolicyCard(
             onValueChanged(supported[index.coerceIn(0, supported.lastIndex)])
         },
         compactMode = compactMode,
+        footer = if (policy.availableGovernors.isNotEmpty() && onGovernorChanged != null) ({
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                GovernorPicker(selectedGovernor, policy.availableGovernors, onGovernorChanged, "GPU governor")
+            }
+        }) else null,
     )
+}
+
+@Composable
+private fun GovernorPicker(selected: String?, available: List<String>, onSelected: (String?) -> Unit, label: String) {
+    var expanded by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        TextButton(onClick = { expanded = true }, modifier = Modifier.semantics { contentDescription = label },
+            contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Text("Governor: ${selected ?: "Default"} ▾", style = MaterialTheme.typography.labelSmall)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Default") }, onClick = { onSelected(null); expanded = false })
+            available.forEach { governor ->
+                DropdownMenuItem(text = { Text(governor) }, onClick = { onSelected(governor); expanded = false })
+            }
+        }
+    }
+}
+
+internal fun formatCpuRange(minimum: Int, maximum: Int, policy: CpuPolicyInfo?, percent: Boolean = false): String {
+    val lower = formatFrequency(minimum, policy = policy, displayAsPercent = percent, showStockLabel = false)
+    val upper = formatFrequency(maximum, policy = policy, displayAsPercent = percent, showStockLabel = false)
+    return if (lower.endsWith(" GHz") && upper.endsWith(" GHz")) "${lower.removeSuffix(" GHz")}–$upper" else "$lower–$upper"
 }
 
 internal fun formatGpuFrequency(valueHz: Int, policy: GpuPolicyInfo? = null): String {

@@ -283,7 +283,7 @@ class MainActivity : ComponentActivity() {
                             launchableApps = launchableApps,
                             recentActiveApps = recentActiveApps,
                             visibleAppSnapshot = visibleAppSnapshot,
-                            onSaveAppProfileAssignment = { packageName, appLabel, profileId, customMaxFrequencies, customGpuMaxFrequencyHz, autoTuneTargetFps ->
+                            onSaveAppProfileAssignment = { packageName, appLabel, profileId, customMaxFrequencies, customGpuMaxFrequencyHz, autoTuneTargetFps, customControls ->
                                 viewModel.saveAppProfileAssignment(
                                     packageName = packageName,
                                     appLabel = appLabel,
@@ -291,6 +291,7 @@ class MainActivity : ComponentActivity() {
                                     customMaxFrequencies = customMaxFrequencies,
                                     customGpuMaxFrequencyHz = customGpuMaxFrequencyHz,
                                     autoTuneTargetFps = autoTuneTargetFps,
+                                    customControls = customControls,
                                 )
                             },
                             onDeleteAppProfileAssignment = viewModel::deleteAppProfileAssignment,

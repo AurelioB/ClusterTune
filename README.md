@@ -8,7 +8,7 @@
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Support_me_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/J3J518XVKR)
 
-ClusterTune sets maximum CPU and GPU frequencies on Android handhelds.
+ClusterTune controls CPU frequency ranges, GPU frequency limits, and supported frequency governors on Android handhelds.
 
 > [!WARNING]
 > Changing CPU or GPU limits can affect stability, performance, temperature, and battery life. Start with tested values and use **Stock** to restore normal limits.
@@ -20,12 +20,14 @@ ClusterTune sets maximum CPU and GPU frequencies on Android handhelds.
 
 ## Why underclock?
 
-Lower CPU limits can reduce power use, heat, fan noise, and battery drain. Games limited by the GPU may also gain thermal or power headroom. This only caps clock speed and does not undervolt the CPU or replace its governor.
+Lower CPU limits can reduce power use, heat, fan noise, and battery drain. Games limited by the GPU may also gain thermal or power headroom. Frequency limits do not undervolt the CPU. Profiles can also select a governor when the device exposes that option; leaving it at **Default** keeps the system governor.
 
 ## Features
 
 * Support for rooted Android 12+ devices through `su`
-* Independent maximum frequency controls for each CPU cluster and supported GPUs
+* A two-handle slider for each CPU cluster, with an optional minimum and a maximum
+* Maximum frequency controls for supported GPUs
+* Optional CPU and GPU governors, using the choices reported by the device
 * Profiles that can be created, reordered, imported, and exported
 * Bundled presets and a Stock profile for supported processors
 * Automatic app profiles using saved profiles or custom frequency values across one or more displays
@@ -67,9 +69,13 @@ Background features share one persistent **ClusterTune is tuning your clusters**
 
 History records profile changes and the events that explain them: relevant app switches, sleep/wake, boot, Auto Tune start/stop, service connections, and failures. It uses the existing history entry limit, suppresses repeated identical failures until recovery, and adds no monitoring timer or extra hardware reads. **Share** exports the retained entries as a `.txt` file through Android's share sheet; the export is created only when requested.
 
-Choose a bundled profile or create one. **Stock** restores the device's normal maximum frequencies.
+Choose a bundled profile or create one. Drag either handle on a CPU slider to set its frequency range. **Minimum: Auto** keeps the existing automatic floor behavior; **Reset minimum** removes an explicit floor. Profile cards show both ends when a minimum is set. The GPU keeps its maximum slider.
 
-On compatible devices, manual CPU underclocks also protect the lowest supported minimum frequency against system services overwriting it. Protection requires a root-owned privileged host, supported CPU frequency controls, and access to manage their permissions; it is not restricted by device model or firmware fingerprint. Returning a cluster to **Stock** restores its maximum and releases minimum write protection. The system can then reapply its chosen minimum; devices without a service that does this retain the lowest supported floor until it is changed. ClusterTune does not replay a captured effective minimum, which could include a temporary boost. Closing the main window keeps the background services and protection active. Protection is released if the app process actually ends or the privileged host is explicitly stopped. If the privileged service is forcibly killed, its replacement recovers the original permissions when ClusterTune reconnects; reboot also resets them. Independent system boosts can still raise the effective minimum. Physical validation so far used an AYN Thor; see the [implementation and device test results](docs/minimum-frequency-research-2026-10-02.md#production-integration).
+CPU and GPU governor menus appear only where the device reports available governors. **Default** releases ClusterTune's governor override and restores the governor it found before that override, unless another privileged tool has since changed it. Ranges and governors are saved in profiles, custom app assignments, and profile exports, and follow sleep/wake and boot restoration. Older profiles keep automatic minimums and default governors.
+
+**Stock** restores the device's normal maximum frequencies, releases explicit CPU minimums, and restores owned governor overrides. See the [frequency range implementation and emulator checks](docs/frequency-ranges-governors-2026-10-23.md).
+
+On compatible devices, manual CPU underclocks also protect the selected minimum frequency (or the lowest supported floor in Auto mode) against system services overwriting it. Protection requires a root-owned privileged host, supported CPU frequency controls, and access to manage their permissions; it is not restricted by device model or firmware fingerprint. Returning a cluster to a Stock maximum with an automatic minimum releases minimum write protection; an explicit minimum remains protected even at the Stock maximum. The system can then reapply its chosen minimum; devices without a service that does this retain the lowest supported floor until it is changed. ClusterTune does not replay a captured effective minimum, which could include a temporary boost. Closing the main window keeps the background services and protection active. Protection is released if the app process actually ends or the privileged host is explicitly stopped. If the privileged service is forcibly killed, its replacement recovers the original permissions when ClusterTune reconnects; reboot also resets them. Independent system boosts can still raise the effective minimum. Physical validation so far used an AYN Thor; see the [implementation and device test results](docs/minimum-frequency-research-2026-10-02.md#production-integration).
 
 Fixed profiles have no background recovery poll. If firmware restores an owned minimum node's original writable permissions, the next intentional profile apply can reacquire it. Auto Tune samples FPS and applies clock changes in one loop only while enabled and running. Its privileged host keeps a separate session timeout for stalled-client cleanup; no recurring watchdog or timer thread runs while the host is idle or only a fixed profile is active. See the [permission repair and session timeout checks](docs/profile-reset-recovery-2026-10-15.md).
 
@@ -77,7 +83,7 @@ Auto Tune is experimental and disabled by default. Turn on **Enable autotune set
 
 For an app profile, open the overlay's **Auto Tune** tab and use the target slider to let ClusterTune search for lower maximum frequencies while that app owns the focused window. The slider follows the current refresh mode of the display hosting the app, so a device switching between 60 and 120 Hz never asks Auto Tune to chase frames the panel cannot present. Saved targets accept any positive FPS value for portability; at runtime ClusterTune uses the lower of that value and the app display's current refresh rate without rewriting the saved preference. The target is a performance floor, not a frame-rate limiter; for best efficiency, set the app's own frame-rate cap to the same value.
 
-Auto Tune writes only maximum-frequency ceilings. On a confidently identified three-cluster topology it leaves the efficiency CPU policy at its assigned baseline and tunes the performance, prime, and GPU domains; ambiguous and one/two-policy devices keep every discovered CPU policy available. It never writes CPU/GPU minimum frequencies or governors, even when an OEM performance mode holds a minimum above the selected ceiling; that domain may temporarily run pinned at the ceiling while it is busy. ClusterTune never requests a ceiling above the saved normal profile and restores only the maximum ceilings and permissions it still owns when the session ends. If an OEM restores a ceiling upward to a recognized hardware Stock value, Auto Tune stays active and its next normal tuning step can apply the complete adaptive envelope again; a lower, unknown, or permission-changing external override still stops the session. SurfaceFlinger frame statistics are required. Auto Tune bases its decisions on frame performance and CPU/GPU utilization; temperature readings remain observational, while the device's own thermal management controls protection and throttling.
+Auto Tune establishes the saved normal profile's minimums and governors once when needed before starting. Its FPS loop writes only maximum-frequency ceilings and respects the effective minimums. On a confidently identified three-cluster topology it leaves the efficiency CPU policy at its assigned baseline and tunes the performance, prime, and GPU domains; ambiguous and one/two-policy devices keep every discovered CPU policy available. The FPS loop does not adjust minimum frequencies or governors. If an OEM performance mode holds a minimum above the selected ceiling, that domain may temporarily run pinned at the ceiling while it is busy. ClusterTune never requests a ceiling above the saved normal profile and restores only the maximum ceilings and permissions it still owns when the session ends. If an OEM restores a ceiling upward to a recognized hardware Stock value, Auto Tune stays active and its next normal tuning step can apply the complete adaptive envelope again; a lower, unknown, or permission-changing external override still stops the session. SurfaceFlinger frame statistics are required. Auto Tune bases its decisions on frame performance and CPU/GPU utilization; temperature readings remain observational, while the device's own thermal management controls protection and throttling.
 
 CPU and GPU ceilings are device-wide. In multi-window or multi-display use, the focused Auto Tune app owns the adaptive session; fixed assignments on other visible displays do not constrain that session. Applying a profile manually pauses Auto Tune for the current foreground ownership; it can start again after the focused app or its assignment changes.
 

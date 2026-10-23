@@ -9,7 +9,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Properties
 
-internal data class ProtectedMinimum(val policyId: String, val originalMode: Int)
+internal data class ProtectedMinimum(val policyId: String, val originalMode: Int, val requestedMinimum: Long? = null)
 internal data class MinimumProtectionRecord(val bootId: String, val nodes: List<ProtectedMinimum>)
 
 internal interface MinimumProtectionStore {
@@ -32,23 +32,25 @@ internal class FileMinimumProtectionStore(private val directory: File) : Minimum
         if (!file.exists()) return null
         require(file.length() <= 8192) { "invalid minimum recovery record" }
         val properties = Properties().apply { file.inputStream().use(::load) }
-        require(properties.getProperty("version") == "1") { "unknown minimum recovery format" }
+        require(properties.getProperty("version") in setOf("1", "2")) { "unknown minimum recovery format" }
         val count = properties.getProperty("count").toInt()
         require(count in 0..32) { "invalid minimum recovery count" }
         val nodes = (0 until count).map { index ->
-            ProtectedMinimum(properties.getProperty("id.$index"), properties.getProperty("mode.$index").toInt())
+            ProtectedMinimum(properties.getProperty("id.$index"), properties.getProperty("mode.$index").toInt(),
+                properties.getProperty("floor.$index")?.toLong())
         }
         return MinimumProtectionRecord(requireNotNull(properties.getProperty("boot")), nodes)
     }
 
     override fun save(record: MinimumProtectionRecord) {
         val properties = Properties().apply {
-            setProperty("version", "1")
+            setProperty("version", "2")
             setProperty("boot", record.bootId)
             setProperty("count", record.nodes.size.toString())
             record.nodes.forEachIndexed { index, node ->
                 setProperty("id.$index", node.policyId)
                 setProperty("mode.$index", node.originalMode.toString())
+                node.requestedMinimum?.let { setProperty("floor.$index", it.toString()) }
             }
         }
         val temporary = File(directory, "minimums.tmp")
@@ -111,20 +113,23 @@ class HostMinimumProtection internal constructor(
         }
         // Reject malformed targets/identities before acquiring any minimum permissions.
         val targets = engine.validateProfileTargets(capabilities, request)
-        val desired = capabilities.cpus.filterIndexed { index, _ -> !targets.cpuStock[index] }
-        val previousIds = owned.keys.toSet()
+        val desired = capabilities.cpus.filterIndexed { index, _ ->
+            !targets.cpuStock[index] || request.cpuMin.getOrNull(index) != null
+        }
+        val previous = owned.toMap()
+        val previousIds = previous.keys
         try {
             desired.forEach { cpu ->
                 val index = capabilities.cpus.indexOf(cpu)
-                val floor = cpu.minimumCandidates.filter { it > 0 && it <= targets.cpuSafetyCeilings[index] }.minOrNull()
+                val floor = request.cpuMin.getOrNull(index) ?: cpu.minimumCandidates.filter { it > 0 && it <= targets.cpuSafetyCeilings[index] }.minOrNull()
                     ?: error("no supported minimum for ${cpu.id}")
                 val existing = owned[cpu.id]
                 if (existing != null) {
                     val mode = fs.mode(cpu.minPath)
-                    if (mode == protectedMode(existing.originalMode)) return@forEach
+                    if (mode == protectedMode(existing.originalMode) && existing.requestedMinimum == floor) return@forEach
                     // Firmware may recreate/reset the node to its original writable mode.
                     // Keep the durable original mode and reacquire this already-owned node.
-                    check(mode == existing.originalMode || mode == (existing.originalMode or OWNER_WRITE)) {
+                    check(mode == protectedMode(existing.originalMode) || mode == existing.originalMode || mode == (existing.originalMode or OWNER_WRITE)) {
                         "CPU minimum permissions changed for ${cpu.id}; apply Stock before retrying"
                     }
                 } else {
@@ -134,6 +139,8 @@ class HostMinimumProtection internal constructor(
                     persist() // Must reach disk before even the first chmod/write.
                 }
                 val mode = owned.getValue(cpu.id).originalMode
+                owned[cpu.id] = owned.getValue(cpu.id).copy(requestedMinimum = floor)
+                persist()
                 check(fs.mutate(listOf(
                     HostMutation.Chmod(cpu.minPath, mode or OWNER_WRITE),
                     HostMutation.WriteCandidatesNoReadback(cpu.minPath, listOf(floor.toString())),
@@ -144,7 +151,25 @@ class HostMinimumProtection internal constructor(
             }
             engine.applyWithManagedCpuMinimumsOrThrow(capabilities, request, owned.keys.toSet())
         } catch (failure: Throwable) {
-            val rollback = runCatching { releaseIds(capabilities, owned.keys.toSet() - previousIds) }
+            val rollback = runCatching {
+                previous.forEach { (id, node) ->
+                    if (owned[id]?.requestedMinimum != node.requestedMinimum) {
+                        val cpu = capabilities.cpus.single { it.id == id }
+                        val floor = node.requestedMinimum ?: cpu.minimumCandidates.filter { it > 0 }.minOrNull()
+                            ?: error("cannot restore minimum for $id")
+                        val mode = fs.mode(cpu.minPath)
+                        check(mode == protectedMode(node.originalMode) || mode == node.originalMode || mode == (node.originalMode or OWNER_WRITE)) {
+                            "minimum permissions changed during rollback for $id"
+                        }
+                        check(fs.mutate(listOf(HostMutation.Chmod(cpu.minPath, node.originalMode or OWNER_WRITE),
+                            HostMutation.WriteCandidatesNoReadback(cpu.minPath, listOf(floor.toString())),
+                            HostMutation.Chmod(cpu.minPath, protectedMode(node.originalMode))))) { "cannot restore minimum for $id" }
+                        owned[id] = node
+                        persist()
+                    }
+                }
+                releaseIds(capabilities, owned.keys.toSet() - previousIds)
+            }
             val original = failure as? HostApplyFailure
             throw HostApplyFailure(
                 if (rollback.isFailure) HostApplyPhase.ROLLBACK else original?.phase ?: HostApplyPhase.MUTATION,
@@ -175,6 +200,13 @@ class HostMinimumProtection internal constructor(
                 val mode = fs.mode(cpu.minPath) ?: error("cannot read permissions")
                 // Do not overwrite an unrelated permission change from another privileged tool.
                 if (mode == protectedMode(node.originalMode) || mode == (node.originalMode or OWNER_WRITE)) {
+                    // Clear a user-selected floor before handing control back. Do not replay an
+                    // effective minimum captured during a transient system boost.
+                    val floor = cpu.minimumCandidates.filter { it > 0 }.minOrNull()
+                    if (node.requestedMinimum != null && floor != null && node.requestedMinimum > floor) {
+                        check(fs.mutate(listOf(HostMutation.Chmod(cpu.minPath, node.originalMode or OWNER_WRITE),
+                            HostMutation.WriteCandidatesNoReadback(cpu.minPath, listOf(floor.toString()))))) { "cannot release custom minimum" }
+                    }
                     check(fs.chmod(cpu.minPath, node.originalMode)) { "cannot restore permissions" }
                     check(fs.mode(cpu.minPath) == node.originalMode) { "permission restore did not stick" }
                 }

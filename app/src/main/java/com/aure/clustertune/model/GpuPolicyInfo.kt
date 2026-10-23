@@ -12,4 +12,7 @@ data class GpuPolicyInfo(
     val supportedFrequenciesHz: List<Int> = emptyList(),
     val hardwareMinFrequencyHz: Int? = null,
     val minimumCandidatesHz: List<Int> = emptyList(),
+    val governorPath: String? = null,
+    val availableGovernors: List<String> = emptyList(),
+    val currentGovernor: String? = null,
 )
