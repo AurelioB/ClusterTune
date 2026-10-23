@@ -1,0 +1,38 @@
+#!/system/bin/sh
+# Optional on-device shortcut for the versioned ContentProvider API. No root shell required.
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: clustertune api | profiles | current | capabilities
+       clustertune profile PROFILE_ID
+       clustertune set 'JSON_OBJECT'
+
+Frequencies use kHz for CPU and Hz for GPU. Use capabilities to get valid values.
+EOF
+}
+
+if [ "$#" -eq 0 ]; then usage; exit 2; fi
+action=$1
+shift
+case "$action" in
+    api) method=get_api_info ;;
+    profiles) method=list_profiles ;;
+    current) method=get_current ;;
+    capabilities) method=get_capabilities ;;
+    profile) method=apply_profile ;;
+    set) method=set_values ;;
+    help|--help|-h) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+case "$action" in
+    profile|set)
+        if [ "$#" -ne 1 ]; then usage >&2; exit 2; fi
+        exec content call --uri content://com.aure.clustertune.api --method "$method" --arg "$1"
+        ;;
+    *)
+        if [ "$#" -ne 0 ]; then usage >&2; exit 2; fi
+        exec content call --uri content://com.aure.clustertune.api --method "$method"
+        ;;
+esac

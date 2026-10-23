@@ -32,6 +32,7 @@ Lower CPU limits can reduce power use, heat, fan noise, and battery drain. Games
 * Bundled presets and a Stock profile for supported processors
 * Automatic app profiles using saved profiles or custom frequency values across one or more displays
 * Per-app Auto Tune targets in a dedicated overlay tab, with a slider capped to the app display's current refresh mode, using SurfaceFlinger frame statistics and device load to lower available CPU/GPU ceilings safely
+* An Android API and ADB commands to list/apply profiles, read current limits, and set supported CPU/GPU controls
 * Quick Settings access to pick, tune, or cycle profiles
 * A left edge gesture that opens profile controls over the current app
 * Optional profile automation after boot and while asleep
@@ -68,6 +69,8 @@ Execution method detection runs on first launch. Approve the `su` request if Roo
 Background features share one persistent **ClusterTune is tuning your clusters** notification. It remains while app detection, an overlay, the HUD, sleep monitoring, or boot restoration is active.
 
 History records profile changes and the events that explain them: relevant app switches, sleep/wake, boot, Auto Tune start/stop, service connections, and failures. It uses the existing history entry limit, suppresses repeated identical failures until recovery, and adds no monitoring timer or extra hardware reads. **Share** exports the retained entries as a `.txt` file through Android's share sheet; the export is created only when requested.
+
+Other apps can control ClusterTune through its [external API](docs/external-api.md) after the user grants its control permission. The same interface works with Android's built-in `adb shell content call` command; an optional short command helper is included in the API guide.
 
 Choose a bundled profile or create one. Drag either handle on a CPU slider to set its frequency range. Move the minimum handle fully left for **min: Stock**, which keeps the existing automatic floor behavior; move it right to choose an explicit minimum. Move the maximum handle fully right for **max: Stock**. The editor shows min above max, and profile cards show both ends when a minimum is set. The GPU keeps its maximum slider.
 

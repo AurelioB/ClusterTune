@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <permission
+        android:name="com.aure.clustertune.permission.CONTROL_PROFILES"
+        android:label="@string/api_control_permission_label"
+        android:description="@string/api_control_permission_description"
+        android:protectionLevel="dangerous" />
 
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -95,6 +102,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-enabled profile controls from Quick Settings or a left-edge gesture" />
         </service>
+
+        <!-- Each API entry point checks the runtime permission or the root/adb shell UID.
+             A static provider permission would prevent the supported adb shell entry point. -->
+        <provider
+            android:name=".api.ClusterTuneApiProvider"
+            android:authorities="${applicationId}.api"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            tools:ignore="ExportedContentProvider" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
