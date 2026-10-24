@@ -31,26 +31,38 @@ class FrequencyRangeUiTest {
     private val initial = sampleState()
     private var saved: PerformanceProfile? = null
 
-    private fun mainScreen() {
+    private fun mainScreen(showProfilePicker: Boolean = false) {
         var state by mutableStateOf(initial)
         compose.setContent {
             ClusterTuneTheme(darkTheme = true) {
-                MainTunerScreen(
-                    state = state, displayFrequenciesAsPercent = false, sleepProfileId = null,
-                    onApplyProfile = {}, onApplyCurrent = {}, onCreateProfile = { _, _ -> },
-                    onUpdateProfile = { id, name, edited ->
-                        val profile = state.displayProfiles.single { it.id == id }.copy(name = name,
-                            maxFrequencies = edited.currentValues, gpuMaxFrequencyHz = edited.currentGpuMaxFrequencyHz,
-                            controls = edited.currentControls)
-                        // Exercise the actual persistence codec before re-opening the editor.
-                        saved = ProfileStorageCodec.parseProfiles(ProfileStorageCodec.encodeProfiles(listOf(profile))).single()
-                        state = state.copy(displayProfiles = state.displayProfiles.map { if (it.id == id) saved!! else it })
-                    },
-                    onDeleteProfile = {}, onMoveProfile = { _, _ -> }, launchableApps = emptyList(), recentActiveApps = emptyList(),
-                    onSaveAppProfileAssignment = { _, _, _, _, _, _, _ -> }, onDeleteAppProfileAssignment = {},
-                    onRefreshInstalledApps = {}, onOpenSettings = {}, onOpenSupport = {}, onRefreshLiveValues = {},
-                    onStatusMessageShown = {}, onErrorMessageShown = {},
-                )
+                Box {
+                    MainTunerScreen(
+                        state = state, displayFrequenciesAsPercent = false, sleepProfileId = null,
+                        onApplyProfile = {}, onApplyCurrent = {}, onCreateProfile = { _, _ -> },
+                        onUpdateProfile = { id, name, edited ->
+                            val profile = state.displayProfiles.single { it.id == id }.copy(name = name,
+                                maxFrequencies = edited.currentValues, gpuMaxFrequencyHz = edited.currentGpuMaxFrequencyHz,
+                                controls = edited.currentControls)
+                            // Exercise the actual persistence codec before re-opening the editor.
+                            saved = ProfileStorageCodec.parseProfiles(ProfileStorageCodec.encodeProfiles(listOf(profile))).single()
+                            state = state.copy(displayProfiles = state.displayProfiles.map { if (it.id == id) saved!! else it })
+                        },
+                        onDeleteProfile = {}, onMoveProfile = { _, _ -> }, launchableApps = emptyList(), recentActiveApps = emptyList(),
+                        onSaveAppProfileAssignment = { _, _, _, _, _, _, _ -> }, onDeleteAppProfileAssignment = {},
+                        onRefreshInstalledApps = {}, onOpenSettings = {}, onOpenSupport = {}, onRefreshLiveValues = {},
+                        onStatusMessageShown = {}, onErrorMessageShown = {},
+                    )
+                    if (showProfilePicker) {
+                        CtCompactOverlayFrame(onDismissRequest = {}) {
+                            CompactOverlayScreen(
+                                state = state, displayFrequenciesAsPercent = false,
+                                mode = CompactOverlayMode.PROFILES, onModeChange = {},
+                                onApplyProfile = { _, _ -> }, onApplyCurrent = { _, _, _, _ -> },
+                                onDismissRequest = {}, onRefreshLiveValues = {},
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -235,11 +247,21 @@ class FrequencyRangeUiTest {
 
     @Test fun darkModeScreenshots() {
         mainScreen()
-        screenshot("profiles-dark.png")
+        compose.onNodeWithContentDescription("Edit Example range profile").assertIsDisplayed()
         compose.onNodeWithContentDescription("Edit Example range profile").performClick()
         screenshot("profile-editor-dark.png")
         compose.onNodeWithContentDescription("Cluster 7 governor").performClick()
         screenshot("governor-menu-dark.png")
+        compose.onNodeWithText("walt", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Cancel", useUnmergedTree = true).performClick()
+        screenshot("profiles-dark.png")
+    }
+
+    @Test fun darkModeProfilePickerScreenshot() {
+        mainScreen(showProfilePicker = true)
+        compose.onNodeWithContentDescription("Close").assertIsDisplayed()
+        compose.onAllNodesWithText("Example range profile").assertCountEquals(2)
+        screenshot("profile-picker-dark.png")
     }
 
     private fun assertCpuEndpoints(id: Int, minimum: String, maximum: String) {
