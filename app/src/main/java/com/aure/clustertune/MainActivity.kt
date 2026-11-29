@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
             settingsStorage = container.settingsStorage,
             privilegedExecutionResolver = container.privilegedExecutionResolver,
             installedAppRepository = container.installedAppRepository,
-            automationClientStore = container.automationClients,
+            appAccessStore = container.appAccess,
         )
     }
     private val exportProfilesLauncher = registerForActivityResult(
@@ -162,8 +162,9 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             settings = settings,
                             onAutoTuneEnabledChange = viewModel::setAutoTuneEnabled,
-                            automationClients = viewModel.automationClients.collectAsStateWithLifecycle().value,
-                            onRevokeAutomationClient = viewModel::revokeAutomationClient,
+                            appAccess = viewModel.appAccess.collectAsStateWithLifecycle().value,
+                            onAppAccessChange = viewModel::setAppAccess,
+                            onRemoveAppAccess = viewModel::removeAppAccess,
                             onBack = { showSettings = false },
                             onColorSourceChange = viewModel::setColorSource,
                             onAccentColorChange = viewModel::setAccentColor,

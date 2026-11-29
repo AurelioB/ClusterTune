@@ -3,9 +3,9 @@ package com.aure.clustertune.api
 import com.aure.clustertune.api.contract.ClusterTuneApi
 import android.content.ContentProvider
 import android.content.ContentProviderOperation
+import android.content.Context
 import android.content.ContentProviderResult
 import android.content.ContentValues
-import android.content.pm.PackageManager
 import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.net.Uri
@@ -18,8 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
 /**
- * The provider has no static manifest permission because adb's shell UID must also reach it.
- * Every entry point enforces the same runtime permission/UID check before using any app data.
+ * The provider declares no manifest permission: ClusterTune, root and the ADB shell are trusted, and
+ * every other app is identified by its Binder UID and asked about once, like a root manager does.
+ * The decision is remembered and can be changed in Settings.
  */
 class ClusterTuneApiProvider : ContentProvider() {
 
@@ -27,31 +28,44 @@ class ClusterTuneApiProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        enforceCaller()
-        val callerUid = Binder.getCallingUid()
-        val callerLabel = when (callerUid) {
-            0 -> "root"
-            2000 -> "adb shell"
-            else -> context!!.packageManager.getPackagesForUid(callerUid)?.sorted()?.joinToString().orEmpty()
-                .ifEmpty { "UID $callerUid" }.take(240)
-        }
+        val ctx = requireNotNull(context)
+        val uid = Binder.getCallingUid()
+        val packages = ctx.packageManager.getPackagesForUid(uid)?.toList().orEmpty()
         val identity = Binder.clearCallingIdentity()
         return try {
-            val response = readExtras(extras)?.let { values ->
-                runBlocking(Dispatchers.IO) {
-                    ExternalApiRequests.execute(requireNotNull(context), callerLabel, method, arg, values)
+            runBlocking(Dispatchers.IO) {
+                // Outside the request lock: waiting for the user must not hold up other callers.
+                when (val access = authorize(ctx, uid, packages)) {
+                    is AccessOutcome.Refused -> access.response
+                    is AccessOutcome.Granted -> readExtras(extras)
+                        ?.let { values -> ExternalApiRequests.execute(ctx, access.callerLabel, method, arg, values) }
+                        ?: ExternalApiResponse(false, ClusterTuneApi.ErrorCode.INVALID_ARGUMENT, "Invalid extras")
                 }
-            } ?: ExternalApiResponse(false, "invalid_argument", "Invalid extras")
-            response.toBundle()
+            }.toBundle()
         } finally {
             Binder.restoreCallingIdentity(identity)
         }
     }
 
     override fun call(authority: String, method: String, arg: String?, extras: Bundle?): Bundle {
-        enforceCaller()
         require(authority == ClusterTuneApi.AUTHORITY) { "Unknown API authority" }
         return call(method, arg, extras)
+    }
+
+    private suspend fun authorize(context: Context, uid: Int, packages: List<String>): AccessOutcome {
+        val store = ExternalApiRequests.container(context).appAccess
+        return authorizeCaller(
+            access = decideAccess(uid, Process.myUid(), packages, store.current()),
+            callerLabelForTrusted = when (uid) {
+                ROOT_UID -> "root"
+                SHELL_UID -> "adb shell"
+                else -> "ClusterTune"
+            },
+            labelFor = { packageName -> appLabel(context, packageName) ?: packageName },
+            showPrompt = { request -> AppAccessPrompt.show(context, request) },
+            recordUse = store::recordUse,
+            nowMillis = System.currentTimeMillis(),
+        )
     }
 
     /** Unparcels caller extras as plain values; the service validates keys and types. Null if unreadable. */
@@ -62,17 +76,20 @@ class ClusterTuneApiProvider : ContentProvider() {
         null
     }
 
-    private fun enforceCaller() {
+    /** Data paths expose nothing. Unapproved callers get a SecurityException; they are never prompted from here. */
+    private fun unsupported(): Nothing {
         val ctx = requireNotNull(context)
         val uid = Binder.getCallingUid()
-        val granted = ctx.checkPermission(ClusterTuneApi.PERMISSION_CONTROL_PROFILES, Binder.getCallingPid(), uid) == PackageManager.PERMISSION_GRANTED
-        if (!isExternalApiCallerAllowed(uid, Process.myUid(), granted)) {
-            throw SecurityException("ClusterTune API requires an explicit grant of ${ClusterTuneApi.PERMISSION_CONTROL_PROFILES}")
+        val packages = ctx.packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+        val identity = Binder.clearCallingIdentity()
+        val access = try {
+            runBlocking(Dispatchers.IO) { decideAccess(uid, Process.myUid(), packages, ExternalApiRequests.container(ctx).appAccess.current()) }
+        } finally {
+            Binder.restoreCallingIdentity(identity)
         }
-    }
-
-    private fun unsupported(): Nothing {
-        enforceCaller()
+        if (access != CallerAccess.Trusted && access !is CallerAccess.Allowed) {
+            throw SecurityException("This app is not allowed to use ClusterTune's API")
+        }
         throw UnsupportedOperationException("Use ContentResolver.call with a ClusterTune API method")
     }
 

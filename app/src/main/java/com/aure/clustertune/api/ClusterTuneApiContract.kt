@@ -13,7 +13,3 @@ internal object ClusterTuneApiContract {
     const val MAX_REQUEST_CHARS = 32_768
     const val MAX_RESPONSE_CHARS = 262_144
 }
-
-/** Check the Binder identity on every request, including otherwise unsupported provider methods. */
-internal fun isExternalApiCallerAllowed(callingUid: Int, ownUid: Int, hasControlPermission: Boolean): Boolean =
-    callingUid == ownUid || callingUid == 0 || callingUid == 2000 || hasControlPermission

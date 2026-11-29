@@ -534,7 +534,6 @@ private fun JsonObjectBuilder.putAvailability(state: TunerState) {
 private fun apiInfo() = buildJsonObject {
     put("api_version", ClusterTuneApi.VERSION)
     put("methods", strings(ClusterTuneApiContract.METHODS))
-    put("permission", ClusterTuneApi.PERMISSION_CONTROL_PROFILES)
     put("cpu_frequency_unit", "kHz")
     put("gpu_frequency_unit", "Hz")
     put("extras", strings(listOf(ClusterTuneApi.Extra.API_VERSION, ClusterTuneApi.Extra.EXPECTED_REVISION)))

@@ -4,7 +4,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.aure.clustertune.api.AutomationClientStore
+import com.aure.clustertune.api.AccessDecision
+import com.aure.clustertune.api.AppAccessStore
 import com.aure.clustertune.autotune.AdaptiveTuneRuntime
 import com.aure.clustertune.data.InstalledAppRepository
 import com.aure.clustertune.data.PerformanceRepository
@@ -13,7 +14,7 @@ import com.aure.clustertune.model.AppColorSource
 import com.aure.clustertune.model.AppProfileAssignment
 import com.aure.clustertune.model.AppSettings
 import com.aure.clustertune.model.InstalledAppInfo
-import com.aure.clustertune.model.AutomationClientItem
+import com.aure.clustertune.model.AppAccessItem
 import com.aure.clustertune.model.HistoryEventType
 import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.PerformanceProfile
@@ -38,7 +39,7 @@ class TunerViewModel(
     private val settingsStorage: SettingsStorage,
     private val privilegedExecutionResolver: PrivilegedExecutionResolver,
     private val installedAppRepository: InstalledAppRepository,
-    private val automationClientStore: AutomationClientStore,
+    private val appAccessStore: AppAccessStore,
 ) : ViewModel() {
 
     private val edits = MutableStateFlow<Map<Int, Int>>(emptyMap())
@@ -113,26 +114,34 @@ class TunerViewModel(
         initialValue = emptyList(),
     )
 
-    val automationClients: StateFlow<List<AutomationClientItem>> = automationClientStore.clients
-        .map { clients ->
-            clients.map { client ->
-                AutomationClientItem(
-                    packageName = client.packageName,
-                    label = client.label,
-                    icon = installedAppRepository.loadIcon(client.packageName),
-                    registeredAtMillis = client.registeredAtMillis,
-                    lastUsedAtMillis = client.lastUsedAtMillis,
+    val appAccess: StateFlow<List<AppAccessItem>> = appAccessStore.entries
+        .map { entries ->
+            entries.map { entry ->
+                AppAccessItem(
+                    packageName = entry.packageName,
+                    label = entry.label,
+                    icon = installedAppRepository.loadIcon(entry.packageName),
+                    allowed = entry.decision == AccessDecision.ALLOWED,
+                    lastUsedAtMillis = entry.lastUsedAtMillis,
                 )
             }
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun revokeAutomationClient(client: AutomationClientItem) {
+    fun setAppAccess(item: AppAccessItem, allowed: Boolean) {
         viewModelScope.launch {
-            if (automationClientStore.revoke(client.packageName)) {
-                repository.historyLogger.record(HistoryEventType.SERVICE, "Automation access revoked", "${client.label} (${client.packageName})")
-            }
+            appAccessStore.decide(item.packageName, item.label, if (allowed) AccessDecision.ALLOWED else AccessDecision.DENIED)
+            repository.historyLogger.record(HistoryEventType.SERVICE, if (allowed) "App access allowed" else "App access denied",
+                "${item.label} (${item.packageName})")
+        }
+    }
+
+    /** Forgets the app: it is asked again next time, and its existing plugin actions stop working. */
+    fun removeAppAccess(item: AppAccessItem) {
+        viewModelScope.launch {
+            appAccessStore.remove(item.packageName)
+            repository.historyLogger.record(HistoryEventType.SERVICE, "App access removed", "${item.label} (${item.packageName})")
         }
     }
 
@@ -580,7 +589,7 @@ class TunerViewModel(
             settingsStorage: SettingsStorage,
             privilegedExecutionResolver: PrivilegedExecutionResolver,
             installedAppRepository: InstalledAppRepository,
-            automationClientStore: AutomationClientStore,
+            appAccessStore: AppAccessStore,
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -590,7 +599,7 @@ class TunerViewModel(
                         settingsStorage,
                         privilegedExecutionResolver,
                         installedAppRepository,
-                        automationClientStore,
+                        appAccessStore,
                     ) as T
                 }
             }

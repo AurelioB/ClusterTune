@@ -16,7 +16,7 @@ internal object ExternalApiRequests {
     private val mutex = Mutex()
     @Volatile private var container: AppContainer? = null
 
-    private fun container(context: Context): AppContainer =
+    fun container(context: Context): AppContainer =
         container ?: synchronized(this) { container ?: AppContainer(context.applicationContext).also { container = it } }
 
     suspend fun execute(context: Context, callerLabel: String, method: String, arg: String?, extras: Map<String, Any?>): ExternalApiResponse =

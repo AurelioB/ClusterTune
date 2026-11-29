@@ -66,7 +66,7 @@ internal class PerformanceExternalApiBackend(
     override suspend fun apply(state: TunerState, target: ExternalApiTarget, expectedRevision: String?): ExternalApiApplied =
         manualApply.run(state, target, expectedRevision)
 
-    override fun appLabel(packageName: String): String? = appLabel(context, packageName)
+    override fun appLabel(packageName: String): String? = com.aure.clustertune.api.appLabel(context, packageName)
 
     override suspend fun saveAssignment(assignment: AppProfileAssignment): Boolean =
         container.repository.saveAppProfileAssignment(assignment)

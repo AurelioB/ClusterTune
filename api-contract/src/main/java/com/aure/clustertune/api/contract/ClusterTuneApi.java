@@ -9,10 +9,12 @@ package com.aure.clustertune.api.contract;
  *
  * <p>Entry points:
  * <ul>
- *   <li>Apps holding {@link #PERMISSION_CONTROL_PROFILES}: {@code ContentResolver.call(Uri.parse(URI), method, arg, extras)}
- *       with a {@link Method}, optional {@link Extra} values, and a reply {@code Bundle} keyed by {@link Result}.</li>
+ *   <li>Apps: {@code ContentResolver.call(Uri.parse(URI), method, arg, extras)} with a {@link Method}, optional
+ *       {@link Extra} values, and a reply {@code Bundle} keyed by {@link Result}. No permission is declared: the
+ *       first call from an app asks the user to allow it (like root managers do); the decision is remembered and
+ *       can be changed in ClusterTune's Settings. Call from a worker thread: the first call can wait for the user.</li>
  *   <li>ADB shell: the same calls through {@code content call}, or {@link Shell} where firmware omits {@code content}.</li>
- *   <li>Automation apps (Tasker, MacroDroid): explicit broadcasts described by {@link Automation}.</li>
+ *   <li>Automation apps (Tasker, MacroDroid, Automate): ClusterTune's action plugin, configured in the automation app.</li>
  * </ul>
  */
 public final class ClusterTuneApi {
@@ -22,8 +24,6 @@ public final class ClusterTuneApi {
     public static final String PACKAGE = "com.aure.clustertune";
     public static final String AUTHORITY = "com.aure.clustertune.api";
     public static final String URI = "content://" + AUTHORITY;
-    /** Runtime permission an app requests from the user before calling the provider. */
-    public static final String PERMISSION_CONTROL_PROFILES = "com.aure.clustertune.permission.CONTROL_PROFILES";
 
     /** CPU frequencies are integer kHz; GPU frequencies are integer Hz. */
     public static final String CPU_FREQUENCY_UNIT = "kHz";
@@ -91,8 +91,10 @@ public final class ClusterTuneApi {
         public static final String PERSISTENCE_FAILED = "persistence_failed";
         public static final String OPERATION_FAILED = "operation_failed";
         public static final String RESPONSE_TOO_LARGE = "response_too_large";
-        /** Automation calls only: missing, unknown or revoked token. */
-        public static final String UNAUTHORIZED = "unauthorized";
+        /** The user denied this app. Change it in ClusterTune's Settings, under App access. */
+        public static final String ACCESS_DENIED = "access_denied";
+        /** The user has not answered the access request yet (or dismissed it). Ask again after they approve. */
+        public static final String ACCESS_PENDING = "access_pending";
     }
 
     /** ADB-only broadcast entry point; senders must hold android.permission.DUMP (ADB shell, root). */
@@ -101,44 +103,5 @@ public final class ClusterTuneApi {
         public static final String RECEIVER = PACKAGE + "/.api.ShellApiReceiver";
         public static final String EXTRA_METHOD = "method";
         public static final String EXTRA_ARG = "arg";
-    }
-
-    /**
-     * Broadcast entry point for automation apps, which cannot hold {@link #PERMISSION_CONTROL_PROFILES}.
-     *
-     * <p>Send every request as an explicit broadcast to {@link #RECEIVER_CLASS} in {@link #PACKAGE}.
-     * <ol>
-     *   <li>{@link #ACTION_REGISTER} with {@link #EXTRA_PACKAGE} set to the automation app's own package.
-     *       ClusterTune asks the user; on approval it sends {@link #ACTION_REGISTERED} with {@link #EXTRA_TOKEN}
-     *       only to that package (and shows the token once), otherwise {@link #ACTION_REGISTRATION_DENIED}.</li>
-     *   <li>{@link #ACTION_CALL} with {@link #EXTRA_TOKEN}, {@link #EXTRA_METHOD} (a {@link Method}) and optional
-     *       {@link #EXTRA_ARG}, {@link #EXTRA_EXPECTED_REVISION} and {@link #EXTRA_REQUEST_ID}. ClusterTune sends
-     *       {@link #ACTION_RESULT} only to the registered package, with the result extras below.</li>
-     * </ol>
-     */
-    public static final class Automation {
-        private Automation() {}
-        public static final String RECEIVER_CLASS = "com.aure.clustertune.api.AutomationReceiver";
-
-        public static final String ACTION_REGISTER = "com.aure.clustertune.action.REGISTER";
-        public static final String ACTION_CALL = "com.aure.clustertune.action.CALL";
-        /** Sent by ClusterTune to the registering package. */
-        public static final String ACTION_REGISTERED = "com.aure.clustertune.action.REGISTERED";
-        public static final String ACTION_REGISTRATION_DENIED = "com.aure.clustertune.action.REGISTRATION_DENIED";
-        public static final String ACTION_RESULT = "com.aure.clustertune.action.RESULT";
-
-        public static final String EXTRA_PACKAGE = "com.aure.clustertune.extra.PACKAGE";
-        public static final String EXTRA_TOKEN = "com.aure.clustertune.extra.TOKEN";
-        public static final String EXTRA_METHOD = "com.aure.clustertune.extra.METHOD";
-        public static final String EXTRA_ARG = "com.aure.clustertune.extra.ARG";
-        public static final String EXTRA_EXPECTED_REVISION = "com.aure.clustertune.extra.EXPECTED_REVISION";
-        /** Any string; echoed in {@link #ACTION_RESULT} so a caller can match replies. */
-        public static final String EXTRA_REQUEST_ID = "com.aure.clustertune.extra.REQUEST_ID";
-
-        /** {@link #ACTION_RESULT} extras: boolean, String, String (may be absent), JSON object String. */
-        public static final String EXTRA_OK = "com.aure.clustertune.extra.OK";
-        public static final String EXTRA_CODE = "com.aure.clustertune.extra.CODE";
-        public static final String EXTRA_MESSAGE = "com.aure.clustertune.extra.MESSAGE";
-        public static final String EXTRA_DATA = "com.aure.clustertune.extra.DATA";
     }
 }

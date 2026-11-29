@@ -22,7 +22,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class AppContainer(context: Context) : AutoCloseable {
-    private val appContext = context.applicationContext
+    internal val appContext: Context = context.applicationContext
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
         Log.e("AppContainer", "Settings observer stopped", error)
     })
@@ -43,8 +43,8 @@ class AppContainer(context: Context) : AutoCloseable {
         ProfileStorage(appContext)
     }
 
-    val automationClients: com.aure.clustertune.api.AutomationClientStore by lazy {
-        com.aure.clustertune.api.AutomationClientStore(appContext)
+    val appAccess: com.aure.clustertune.api.AppAccessStore by lazy {
+        com.aure.clustertune.api.AppAccessStore(appContext)
     }
 
     /** Shared so mutating Auto Tune and the read-only HUD use one privileged-host lease. */

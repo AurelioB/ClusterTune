@@ -2,12 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <permission
-        android:name="com.aure.clustertune.permission.CONTROL_PROFILES"
-        android:label="@string/api_control_permission_label"
-        android:description="@string/api_control_permission_description"
-        android:protectionLevel="dangerous" />
-
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -103,8 +97,8 @@
                 android:value="User-enabled profile controls from Quick Settings or a left-edge gesture" />
         </service>
 
-        <!-- Each API entry point checks the runtime permission or the root/adb shell UID.
-             A static provider permission would prevent the supported adb shell entry point. -->
+        <!-- No static permission: ClusterTune, root and the ADB shell are trusted, and other apps are
+             identified by their Binder UID and asked about once (like a root manager). -->
         <provider
             android:name=".api.ClusterTuneApiProvider"
             android:authorities="${applicationId}.api"
@@ -119,26 +113,38 @@
             android:exported="true"
             android:permission="android.permission.DUMP" />
 
-        <!-- Automation apps cannot hold CONTROL_PROFILES and Android does not identify a broadcast's
-             sender, so this receiver is open by design: REGISTER only asks the user, and CALL requires
-             a token that was delivered only to the package the user approved. -->
-        <receiver
-            android:name=".api.AutomationReceiver"
-            android:exported="true"
-            tools:ignore="ExportedReceiver">
-            <intent-filter>
-                <action android:name="com.aure.clustertune.action.REGISTER" />
-                <action android:name="com.aure.clustertune.action.CALL" />
-            </intent-filter>
-        </receiver>
-
+        <!-- Asks whether a calling app may control ClusterTune. -->
         <activity
-            android:name=".api.AutomationAuthorizationActivity"
+            android:name=".api.AppAccessRequestActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
             android:theme="@style/Theme.ClusterTune.AuthorizationDialog" />
+
+        <!-- Locale/Tasker action plugin. Hosts open the editor for a result, which identifies them, and
+             the user is asked to allow the host there. Fired actions must carry that host's plugin key. -->
+        <activity
+            android:name=".plugin.PluginEditActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/plugin_label"
+            android:theme="@style/Theme.ClusterTune"
+            tools:ignore="ExportedActivity">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".plugin.PluginFireReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.FIRE_SETTING" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

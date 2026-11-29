@@ -2,11 +2,11 @@ package com.aure.clustertune.model
 
 import android.graphics.drawable.Drawable
 
-/** An approved automation app as shown in Settings. */
-data class AutomationClientItem(
+/** An app that asked to control ClusterTune, as shown in Settings. */
+data class AppAccessItem(
     val packageName: String,
     val label: String,
     val icon: Drawable?,
-    val registeredAtMillis: Long,
+    val allowed: Boolean,
     val lastUsedAtMillis: Long?,
 )

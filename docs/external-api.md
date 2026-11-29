@@ -1,17 +1,17 @@
 # External API (version 1)
 
-ClusterTune exposes one standard Android `ContentProvider.call` interface for authorized apps and ADB, plus a token-authorized broadcast interface for automation apps such as Tasker and MacroDroid. It lists profiles, applies a named profile, reads the live limits/governors and the saved normal settings, lists supported settings, applies custom settings, and manages per-app assignments (saved profile, custom values or Auto Tune). It does not open ClusterTune, show a toast, or add a service, timer, or polling loop. Optional change notifications reuse Android's `ContentObserver` mechanism.
+ClusterTune exposes one standard Android `ContentProvider.call` interface for apps and ADB, plus a Locale/Tasker action plugin for automation apps such as Tasker, MacroDroid and Automate. It lists profiles, applies a named profile, reads the live limits/governors and the saved normal settings, lists supported settings, applies custom settings, and manages per-app assignments (saved profile, custom values or Auto Tune). It does not open ClusterTune, show a toast, or add a service, timer, or polling loop. Optional change notifications reuse Android's `ContentObserver` mechanism.
 
 - Authority: `com.aure.clustertune.api`
 - URI: `content://com.aure.clustertune.api`
-- Permission: `com.aure.clustertune.permission.CONTROL_PROFILES`
+- Access: the user allows each app once, like a root manager (see [App access](#app-access-and-android-clients))
 - CPU frequencies: integer **kHz**. GPU frequencies: integer **Hz**.
 
 CPU IDs identify Linux frequency policies: groups of cores sharing frequency controls and a governor. Obtain IDs, core membership, choices and profile IDs from this device; do not assume three policies or specific governor names.
 
 ## Client contract
 
-Every public name and value (authority, permission, method names, extras, reply keys, error codes, notification URIs and the automation actions) is defined once in [`ClusterTuneApi.java`](../api-contract/src/main/java/com/aure/clustertune/api/contract/ClusterTuneApi.java), in the dependency-free `api-contract` module. ClusterTune itself and the repository's API test client use the same file. A client app can:
+Every public name and value (authority, method names, extras, reply keys, error codes and notification URIs) is defined once in [`ClusterTuneApi.java`](../api-contract/src/main/java/com/aure/clustertune/api/contract/ClusterTuneApi.java), in the dependency-free `api-contract` module. ClusterTune itself and the repository's API test client use the same file. A client app can:
 
 - copy that single Java file into its sources (it has no dependencies and works from Java or Kotlin), or
 - depend on the module: `./gradlew :api-contract:publishToMavenLocal` publishes `com.aure.clustertune:api-contract:1.0.0` to the local Maven repository. No public repository is configured.
@@ -28,34 +28,25 @@ if (reply?.getBoolean(ClusterTuneApi.Result.OK) == true) {
 
 Names and values never change within an API version.
 
-## Permission and Android clients
+## App access and Android clients
 
-An external app must declare the permission and obtain the user's approval through Android's runtime permission dialog. ClusterTune must be installed before requesting its permission. Do not declare the `<permission>` itself in the client.
+There is no Android permission to request. ClusterTune identifies every caller by its real Binder UID and asks the user the first time an app calls, the way Magisk or KernelSU ask about root:
+
+- ClusterTune itself, root (UID 0) and the ADB shell (UID 2000) are always allowed.
+- An app the user allowed is allowed; an app the user denied gets `access_denied` and nothing runs. ClusterTune does not ask again until the user removes the app under **App access** in Settings.
+- An app ClusterTune has not seen before: its first call asks "Allow *App* to control ClusterTune?" with the app's icon and package name. Android does not let a background app open a dialog, so unless ClusterTune is on screen the question arrives as a high-importance notification; tapping it opens the dialog. That call **waits for the answer** (up to 60 seconds) and then runs, or returns `access_denied`. Other calls from the app while the question is open, and a call whose question was not answered in time, return `access_pending` without running; the notification stays until the question expires.
+
+Several apps can share one UID; the caller is allowed if any of them is allowed. Package names, claimed UIDs, URI grants and extras cannot grant access.
+
+Declare package visibility so Android lets the client reach the provider:
 
 ```xml
-<uses-permission android:name="com.aure.clustertune.permission.CONTROL_PROFILES" />
 <queries>
     <provider android:authorities="com.aure.clustertune.api" />
 </queries>
 ```
 
-For example, in an AndroidX activity:
-
-```kotlin
-private val askForClusterTuneAccess = registerForActivityResult(
-    ActivityResultContracts.RequestPermission()
-) { granted ->
-    // Enable the integration only when granted is true.
-}
-
-fun connectToClusterTune() {
-    askForClusterTuneAccess.launch(
-        "com.aure.clustertune.permission.CONTROL_PROFILES"
-    )
-}
-```
-
-After approval, run calls on a worker thread, for example with `withContext(Dispatchers.IO)`. Provider calls are synchronous; starting or reconnecting the privileged host can take time. ClusterTune's privileged setup must already work. The API uses its saved PServer/root choice and existing host connection path; it cannot grant root access or bypass Android/SELinux restrictions.
+Run calls on a worker thread, for example with `withContext(Dispatchers.IO)`. Provider calls are synchronous: the first one can wait for the user, and starting or reconnecting the privileged host can take time. Treat `access_pending` as "ask the user to answer ClusterTune's question, then try again". ClusterTune's privileged setup must already work. The API uses its saved PServer/root choice and existing host connection path; it cannot grant root access or bypass Android/SELinux restrictions.
 
 ```kotlin
 val reply = withContext(Dispatchers.IO) {
@@ -81,9 +72,9 @@ val applied = contentResolver.call(
 )
 ```
 
-The user can revoke the permission through Android. Authorization is checked afresh for every request using the real Binder caller UID. Only ClusterTune itself, root (UID 0), ADB shell (UID 2000), or callers currently granted the permission may use it. Package names, claimed UIDs, URI grants and extras cannot grant access. An unauthorized call throws `SecurityException`; it does not show a permission dialog in ClusterTune.
+Access is checked afresh for every request, so a change under **App access** applies to the next call. Settings lists every app that asked, allowed or denied, with its last use; the switch changes the decision and **Remove** forgets the app, so it is asked again on its next call. History records every decision.
 
-`call` is the sole data interface. Query/insert/update/delete, file access, batches, MIME types and other provider data methods expose no app data. They enforce the same caller check and otherwise throw `UnsupportedOperationException`. Android may turn a failed MIME lookup into `null` at the client.
+`call` is the sole data interface. Query/insert/update/delete, file access, batches, MIME types and other provider data methods expose no app data. They throw `SecurityException` for callers that are not allowed (without asking) and otherwise `UnsupportedOperationException`. Android may turn a failed MIME lookup into `null` at the client.
 
 ### Change notifications
 
@@ -95,7 +86,7 @@ Register a `ContentObserver` on `content://com.aure.clustertune.api` with `notif
 | `…/profiles` | A profile is created, edited, deleted or reordered. |
 | `…/app_assignments` | An app assignment changes or the Auto Tune setting is toggled. |
 
-Observing does not require the permission because the provider cannot declare a static permission without blocking ADB; the signals reveal only that something changed. Observers are registered with Android, not ClusterTune, and add no ClusterTune work.
+Observing requires no approval; the signals reveal only that something changed. Observers are registered with Android, not ClusterTune, and add no ClusterTune work.
 
 ## Methods and responses
 
@@ -113,7 +104,7 @@ Accepted extras: the optional integer `api_version: 1`, and the optional string 
 
 | Method | `arg` | JSON in `data` |
 | --- | --- | --- |
-| `get_api_info` | null | Version, methods, permission, frequency units, accepted extras, notification URIs; no hardware access |
+| `get_api_info` | null | Version, methods, frequency units, accepted extras, notification URIs; no hardware access |
 | `list_profiles` | null | Availability fields, `profiles` in the UI's order, including Stock when CPU policies are known |
 | `get_capabilities` | null | Availability fields, CPU policy IDs/cores, valid frequency lists, Stock reference frequencies, available governors, optional GPU |
 | `get_current` | null | Live limits, effective governors, requested overrides, matching fixed profile, saved normal settings and `revision`, effective owner, Auto Tune and app-detection status |
@@ -182,7 +173,7 @@ Mutation success contains the maxima read back and verified by the host, and the
 
 `get_current.normal.revision` identifies the saved normal settings. Pass it as the `expected_revision` string extra to `apply_profile` or `set_values`; ClusterTune compares it under the same lock that serializes every apply, and fails with `conflict` (with the current `revision` in `data`) instead of writing if anything changed the saved settings in between. This makes a retry after a lost IPC reply safe: if the first call succeeded, the retry fails with `conflict` rather than applying twice. `set_values` is always conditional on the saved settings it was built from, even without the extra, so concurrent changes are never silently overwritten.
 
-Errors include `unknown_method`, `invalid_argument`, `unsupported_version`, `profile_not_found`, `unsupported`, `unavailable`, `conflict`, `apply_failed`, `superseded`, `persistence_failed`, `operation_failed`, and `response_too_large`; automation calls can also return `unauthorized`. `persistence_failed` means hardware was updated but the normal settings could not be saved; `superseded` can also follow a hardware write when a newer manual request (from the UI or API) replaced it. Read `get_current` after either. Validation errors make no tuning request; actual write failures use the host's existing rollback and verification behavior. Work after a successful write (History, Quick Settings refresh) never turns that success into a failure.
+Errors include `access_denied`, `access_pending`, `unknown_method`, `invalid_argument`, `unsupported_version`, `profile_not_found`, `unsupported`, `unavailable`, `conflict`, `apply_failed`, `superseded`, `persistence_failed`, `operation_failed`, and `response_too_large`. The two access codes are described under [App access](#app-access-and-android-clients). `persistence_failed` means hardware was updated but the normal settings could not be saved; `superseded` can also follow a hardware write when a newer manual request (from the UI or API) replaced it. Read `get_current` after either. Validation errors make no tuning request; actual write failures use the host's existing rollback and verification behavior. Work after a successful write (History, Quick Settings refresh) never turns that success into a failure.
 
 ## App assignments
 
@@ -239,7 +230,7 @@ adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method
 adb shell 'am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method set_values --es arg '\''{"cpu":[{"id":0,"min_khz":null}]}'\'''
 ```
 
-Pass the method as `--es method`, its argument as `--es arg`, and API extras as their own extras (`--es expected_revision …`, `--ei api_version 1`). The reply is the same reply as JSON, with `data` nested, printed as `Broadcast completed: result=-1, data="{…}"` (`result=1` on an API failure). The receiver requires senders to hold `android.permission.DUMP`, which the ADB shell, root and the system hold; an ordinary app can only obtain it through an explicit `pm grant` over ADB. Apps should use the provider and its runtime permission. Calls through either entry point are serialized together.
+Pass the method as `--es method`, its argument as `--es arg`, and API extras as their own extras (`--es expected_revision …`, `--ei api_version 1`). The reply is the same reply as JSON, with `data` nested, printed as `Broadcast completed: result=-1, data="{…}"` (`result=1` on an API failure). The receiver requires senders to hold `android.permission.DUMP`, which the ADB shell, root and the system hold; an ordinary app can only obtain it through an explicit `pm grant` over ADB. Apps should use the provider. Calls through either entry point are serialized together.
 
 The optional repository helper makes commands shorter and uses `content` when present, otherwise the broadcast entry point. Install it once on the device:
 
@@ -258,54 +249,44 @@ adb shell /data/local/tmp/clustertune unassign com.example.game
 
 Use `adb -s SERIAL` when several devices are attached. ADB's `content` utility prints a `Result: Bundle[…]`, and `am broadcast` prints `Broadcast completed: …, data="…"`; inspect `ok`/`code`, because an API-level failure does not make either shell command's process exit nonzero.
 
-## Automation apps (Tasker, MacroDroid)
+## Automation apps (Tasker plugin)
 
-Automation apps cannot hold ClusterTune's permission, and Android does not tell ClusterTune which app sent a broadcast. They therefore use an explicit handshake: register once, the user approves in a dialog, and later calls carry the resulting token. Send every broadcast **explicitly** to package `com.aure.clustertune`, class `com.aure.clustertune.api.AutomationReceiver` (Android does not deliver implicit broadcasts to it).
+ClusterTune is a standard Locale/Tasker action plugin, so it works in Tasker, MacroDroid, Automate and other apps that support these plugins. Add an action, choose **Plugin** (in Tasker: *Plugin → ClusterTune*), and configure it in ClusterTune's screen:
 
-**1. Register.** Send action `com.aure.clustertune.action.REGISTER` with the string extra `com.aure.clustertune.extra.PACKAGE` set to the automation app's own package name (for example `net.dinglisch.android.taskerm` for Tasker or `com.arlosoft.macrodroid` for MacroDroid).
-
-ClusterTune shows "Allow *App* to control ClusterTune?" over the current app, with the app's icon and package name, plus a notification in case Android blocks the dialog while ClusterTune is in the background. Requests expire after two minutes; repeating the broadcast while one is pending shows the same request.
-
-- **Allow** creates a random token and sends `com.aure.clustertune.action.REGISTERED` with the extra `com.aure.clustertune.extra.TOKEN` only to the package named in the request. The dialog also shows the token once with **Copy token**, so you can paste it into the automation app (for example into a global variable). Registering the same package again replaces its token.
-- **Don't allow** sends `com.aure.clustertune.action.REGISTRATION_DENIED` to that package.
-
-Because the token goes only to the named package, an app that registers while claiming to be Tasker never receives a token, even if the user approves. Only approve requests you just triggered yourself. ClusterTune stores a SHA-256 hash of each token, not the token.
-
-**2. Call.** Send action `com.aure.clustertune.action.CALL` with these string extras:
-
-| Extra | Value |
+| Action | Setting |
 | --- | --- |
-| `com.aure.clustertune.extra.TOKEN` | The token from registration (required) |
-| `com.aure.clustertune.extra.METHOD` | Any method above, for example `apply_profile` (required) |
-| `com.aure.clustertune.extra.ARG` | The method's argument: a profile ID, JSON object or package name |
-| `com.aure.clustertune.extra.EXPECTED_REVISION` | Optional conditional-write revision |
-| `com.aure.clustertune.extra.REQUEST_ID` | Optional; echoed in the result |
+| Apply profile | A profile ID; the screen lists the saved profiles |
+| Set CPU/GPU values | A JSON settings object, as for `set_values` |
+| Assign an app | A JSON assignment object, as for `set_app_assignment` |
+| Remove an app assignment | A package name |
+| Read current settings | Nothing |
 
-Methods, arguments, validation and errors are exactly those of the provider; History records the change as `External API · Automation · App`. ClusterTune then sends `com.aure.clustertune.action.RESULT` only to the registered package, with extras `com.aure.clustertune.extra.OK` (boolean), `.CODE`, `.MESSAGE` (failures), `.DATA` (the JSON reply data), `.METHOD` and `.REQUEST_ID`. Apps that read ordered-broadcast results also get the full JSON reply there. A missing, unknown or revoked token returns `unauthorized` and runs nothing; no result broadcast is sent, because the caller is unknown.
+The setting may contain the automation app's variables (for example `%profile`); Tasker replaces them before each run.
 
-Tasker's **Send Intent** action allows three extras, which fits a token, method and argument. Set its target to *Broadcast Receiver* and fill in the package and class above. To react to results, use an *Intent Received* event for `com.aure.clustertune.action.RESULT`. MacroDroid's **Send Intent** action works the same way.
+**Access.** Automation apps open the plugin screen for a result, so Android tells ClusterTune which app it is. The first time, ClusterTune asks "Allow *App* to control ClusterTune?" right there. Once allowed, ClusterTune stores a random plugin key for that app inside each saved action; you never see or copy it. When an action runs, ClusterTune checks the key against the app's current decision, so denying the app under **App access** stops its actions immediately and allowing it again resumes them. **Remove** forgets the app and its key: old actions then return `access_denied` until you open and save them again, which asks again. A denied app cannot configure actions.
 
-**Manage access.** ClusterTune's Settings has an **Automation apps** section listing every approved app with its last use, and **Revoke**, which immediately invalidates the token. History records grants and revocations.
+**Results.** Each run behaves exactly like the provider call (same validation, errors and History, recorded as `External API · Plugin · App`) and returns local variables:
 
-From ADB (for testing):
+| Variable | Value |
+| --- | --- |
+| `%ct_ok` | `true` or `false` |
+| `%ct_code` | `ok` or an error code, for example `unavailable` |
+| `%ct_message` | The error message, empty on success |
+| `%ct_data` | The JSON reply data |
 
-```sh
-adb shell am broadcast -n com.aure.clustertune/.api.AutomationReceiver -a com.aure.clustertune.action.REGISTER --es com.aure.clustertune.extra.PACKAGE net.dinglisch.android.taskerm
-adb shell am broadcast -n com.aure.clustertune/.api.AutomationReceiver -a com.aure.clustertune.action.CALL --es com.aure.clustertune.extra.TOKEN TOKEN --es com.aure.clustertune.extra.METHOD apply_profile --es com.aure.clustertune.extra.ARG virtual_stock
-```
+On failure Tasker also sets `%errmsg` and treats the action as failed, so *Continue Task After Error* applies. Tasker waits up to 15 seconds for the result. Hosts that do not support plugin results still run the action.
 
 ## Implementation references
 
 - [Android ContentProvider.call and its required method-level permission checks](https://developer.android.com/reference/android/content/ContentProvider#call(java.lang.String,%20java.lang.String,%20android.os.Bundle))
-- [Defining custom permissions](https://developer.android.com/guide/topics/permissions/defining)
-- [Requesting runtime permissions](https://developer.android.com/training/permissions/requesting)
+- [Locale plugin and Tasker plugin extensions (TaskerPlugin.java)](https://tasker.joaoapps.com/code/TaskerPlugin.java)
 - [Android's content command implementation](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/content/src/com/android/commands/content/Content.java)
 
 ## Validation (2026-10-23)
 
 - Debug app, Android test APK and separate API client APK build successfully. Full JVM suite: **606 passed**, including 13 API tests covering validation, partial updates, Stock/explicit-lowest minimums, a hidden Stock ceiling/boost minimum, readback fields and authorization. Android lint: **0 errors** (56 existing warnings).
 - Full API 34 emulator run: **100 passed**, **30 device/opt-in tests skipped**, no failures. This includes four production-provider tests for Bundle/JSON responses, version/argument errors and unsupported data paths; the other tests cover existing app UI and backend behavior.
-- A separate installed client (UID 10195) was denied before permission grant, allowed after both `pm grant` and Android's normal request-permission dialog, and denied again immediately after revocation. Tapping Don't allow also denied access. All 15 exposed provider probe operations returned denial or no data when ungranted. [Permission dialog screenshot](research/external-api-2026-10-23/permission-dialog-dark.png).
+- A separate installed client (UID 10195) was denied before permission grant, allowed after both `pm grant` and Android's normal request-permission dialog, and denied again immediately after revocation. Tapping Don't allow also denied access. All 15 exposed provider probe operations returned denial or no data when ungranted. [Permission dialog screenshot](research/external-api-2026-10-23/permission-dialog-dark.png). (The permission has since been replaced by [app access approval](#app-access-and-android-clients).)
 - Real ADB shell calls (UID 2000) and the optional helper reached discovery, returned structured errors for malformed settings, and correctly reported unavailable privileged tuning for current settings/profile applies. [Captured results](research/external-api-2026-10-23/emulator-api-results.txt).
 
 No physical device was used. The emulator cannot verify actual privileged CPU/GPU changes: mutation validation uses a fake backend, while the existing host transaction tests verify frequency/governor application and rollback against an in-memory filesystem. Successful API-driven hardware changes through PServer/root, real governor availability, OEM boost interactions and automation handoffs still need testing on a supported device when it is available.
@@ -354,10 +335,10 @@ Android 16, Moorechip CQ7790S (three CPU policies 0/3/7, Adreno 722), PServer, d
 
 Not covered: root execution.
 
-## Automation and contract validation (2026-11-29, API 36 emulator)
+## App access and plugin validation (2026-11-29, API 36 emulator)
 
-- JVM: token format/hash/constant-time match, re-registration replacing tokens, revocation, last use, pending-request deduplication, expiry and cap, and `CALL`/`REGISTER` extra parsing (`AutomationAccessTest`). The API test client builds against `api-contract`, and `publishToMavenLocal` produces `com.aure.clustertune:api-contract:1.0.0`.
-- Instrumentation (`AutomationReceiverTest`, with the provider tests: 9 passed): an unknown token returns `unauthorized`; a registered token runs the call, the ordered result is `ok`, and the `RESULT` broadcast reaches only the registered package with the request ID, method and data; a revoked token stops working; registration rejects missing, uninstalled and ClusterTune's own package.
-- By hand over ADB, using Settings as the registering app: `REGISTER` opened the dialog over the home screen and posted the high-importance notification; **Allow** showed the token once and cleared the notification; calls with the token succeeded (`get_api_info`, `list_profiles`) or explained themselves (`unavailable`, as the emulator has no PServer/root); a wrong token returned `unauthorized`; Settings listed the app with its last use; **Revoke** made the token return `unauthorized`; **Don't allow** registered nothing. History recorded the grant and the revocation, and the automation store held only the token's SHA-256.
+- JVM (660 passed in total): access decisions for ClusterTune/root/shell, allowed, denied, unknown, unidentified and shared-UID callers; decision changes keeping last use and the plugin key; plugin key checks; request deduplication, expiry and cap; the waiting first call (allow, deny, unanswered, concurrent `access_pending`) (`AppAccessTest`); plugin settings round trip and validation, result variables, and completion-intent targets (`PluginProtocolTest`). Android lint: 0 errors (56 existing warnings).
+- Instrumentation (10 passed: 6 provider, 4 `PluginFireReceiverTest`): an allowed host's action runs and returns Tasker variables through the completion intent and records last use; a forged key, a denied host and a removed host get `access_denied`; incomplete settings get `invalid_argument`; a completion intent addressed to ClusterTune is not delivered.
+- By hand, with the API test client as a separate app (UID 10224): its first provider call posted the notification (Android blocked the dialog from the background, as described above); tapping it opened the dialog, and **Allow** completed the waiting call. A second call was answered without asking. Settings → **App access** listed the app; switching it to Denied made calls return `access_denied` and unsupported entry points throw `SecurityException`. In the plugin editor, the denied app saw the "not allowed" message; after **Remove**, the editor asked first, then saved "Apply profile: Stock" with a hidden key. Firing it returned `unavailable` (no PServer/root on the emulator) with `%errmsg` and the failure result code; a forged key returned `access_denied`; a saved "Remove an app assignment" action returned `ok`. Denying the host stopped its action and allowing it again restored it with the same key.
 
-Not tested: real Tasker and MacroDroid setups, and delivery of `REGISTERED` to a listening app (Android records no broadcast history for packages without a receiver).
+Not tested: real Tasker, MacroDroid and Automate setups, and the dialog opening directly while ClusterTune is on screen.

@@ -542,14 +542,4 @@ class ExternalApiServiceTest {
             base.copy(profileId = ProfileStateResolver.MANUAL_PROFILE_ID),
         ).forEach { changed -> assertNotEquals(changed.toString(), normalRevision(base), normalRevision(changed)) }
     }
-
-    @Test fun `authorization trusts only actual own root shell UIDs or a granted permission`() {
-        assertTrue(isExternalApiCallerAllowed(12345, 12345, false))
-        assertTrue(isExternalApiCallerAllowed(0, 12345, false))
-        assertTrue(isExternalApiCallerAllowed(2000, 12345, false))
-        assertTrue(isExternalApiCallerAllowed(23456, 12345, true))
-        listOf(-1, 1000, 10000, 2001, 102000, 23456).forEach { uid ->
-            assertFalse("UID $uid", isExternalApiCallerAllowed(uid, 12345, false))
-        }
-    }
 }
