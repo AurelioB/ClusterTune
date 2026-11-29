@@ -1,6 +1,7 @@
 package com.aure.clustertune.apps
 
 import com.aure.clustertune.model.PerformanceProfile
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.ProfileSource
 import org.junit.Assert.*
 import org.junit.Test
@@ -84,5 +85,39 @@ class CombinedAppProfileResolverTest {
             target("b", "two", mapOf(1 to 300)),
         ), listOf(known))
         assertEquals(CombinedProfilePresentation("p", "Known", true), result.presentation)
+    }
+
+    private val normal = ProfileControls(mapOf(0 to 600, 4 to 900), mapOf(0 to "schedutil", 4 to "performance"), "simple_ondemand")
+    private val maxima = mapOf(0 to 1200, 4 to 1200)
+
+    @Test fun appOverridesInheritNormalMinimumsAndGovernorsTheyDoNotSet() {
+        val app = ProfileControls(cpuGovernors = mapOf(0 to "powersave"))
+        assertEquals(
+            ProfileControls(mapOf(0 to 600, 4 to 900), mapOf(0 to "powersave", 4 to "performance"), "simple_ondemand"),
+            inheritNormalControls(app, normal, maxima),
+        )
+    }
+
+    @Test fun appSettingsWinAndAnAppWithNothingSetKeepsTheNormalControls() {
+        val app = ProfileControls(mapOf(4 to 300), mapOf(4 to "walt"), "performance")
+        assertEquals(
+            ProfileControls(mapOf(0 to 600, 4 to 300), mapOf(0 to "schedutil", 4 to "walt"), "performance"),
+            inheritNormalControls(app, normal, maxima),
+        )
+        assertEquals(normal, inheritNormalControls(ProfileControls(), normal, maxima))
+    }
+
+    @Test fun inheritedMinimumAboveTheAppMaximumIsDroppedButAnExplicitOneIsKept() {
+        val lowCeiling = mapOf(0 to 1200, 4 to 600)
+        assertEquals(mapOf(0 to 600), inheritNormalControls(ProfileControls(), normal, lowCeiling).minFrequencies)
+        // An app's own minimum is never filtered here; profile validation rejects an invalid one.
+        assertEquals(mapOf(0 to 600, 4 to 900),
+            inheritNormalControls(ProfileControls(minFrequencies = mapOf(4 to 900)), normal, lowCeiling).minFrequencies)
+    }
+
+    @Test fun controlsForPoliciesThatNoLongerExistAreNotInherited() {
+        val inherited = inheritNormalControls(ProfileControls(), normal, mapOf(0 to 1200))
+        assertEquals(mapOf(0 to 600), inherited.minFrequencies)
+        assertEquals(mapOf(0 to "schedutil"), inherited.cpuGovernors)
     }
 }

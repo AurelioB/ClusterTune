@@ -91,3 +91,18 @@ object CombinedAppProfileResolver {
         { it.gpuMaxFrequencyHz ?: Int.MIN_VALUE },
     )
 }
+
+/**
+ * App overrides change only the minimums and governors the visible apps set; every other
+ * policy and the GPU keep the saved normal settings' minimum and governor. An inherited
+ * minimum above the app's maximum for that policy is dropped (Stock minimum), so a lower
+ * app ceiling never fails validation because of the normal floor.
+ */
+internal fun inheritNormalControls(app: ProfileControls, normal: ProfileControls, maximums: Map<Int, Int>): ProfileControls =
+    ProfileControls(
+        minFrequencies = normal.minFrequencies.filter { (id, minimum) ->
+            id !in app.minFrequencies && maximums[id]?.let { minimum <= it } == true
+        } + app.minFrequencies,
+        cpuGovernors = normal.cpuGovernors.filterKeys { it in maximums } + app.cpuGovernors,
+        gpuGovernor = app.gpuGovernor ?: normal.gpuGovernor,
+    )

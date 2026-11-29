@@ -3,6 +3,7 @@ package com.aure.clustertune.data
 import android.util.Log
 import com.aure.clustertune.apps.CombinedAppProfileResolver
 import com.aure.clustertune.apps.VisibleAppProfileTarget
+import com.aure.clustertune.apps.inheritNormalControls
 import com.aure.clustertune.autotune.AdaptiveCpuPolicy
 import com.aure.clustertune.autotune.AdaptiveFrameMetrics
 import com.aure.clustertune.autotune.AdaptiveFrequencyCeilings
@@ -1459,7 +1460,8 @@ class PerformanceRepository(
                 },
                 gpuPolicy = state.gpuPolicy,
                 selectedGpuMaxFrequencyHz = gpuTarget,
-                controls = combined.controls,
+                // ensureNormalBaselineLocked has persisted the resolved normal controls.
+                controls = inheritNormalControls(combined.controls, profileStorage.lastControls.first(), completeCpu),
             )
             result.map { hardware ->
                 AppProfileApplyOutcome(

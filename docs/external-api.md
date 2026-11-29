@@ -180,7 +180,7 @@ App assignments make ClusterTune apply settings while an app is visible, exactly
 
 - Exactly one of `profile_id`, `custom` or `auto_tune` is required. The package must be installed and visible to ClusterTune (launcher apps); ClusterTune itself cannot be assigned. The label always comes from Android.
 - `auto_tune.target_fps` is 1–1000 and requires **Enable autotune settings (experimental)** in ClusterTune Settings; otherwise the call fails with `unsupported`. As in the UI, the runtime target never exceeds the app display's refresh rate.
-- While the app is visible, a CPU maximum that is `null` or omitted falls back to the saved normal maximum. Minimums and governors work like a saved profile's: any policy or GPU without one runs at Stock minimum and the Default governor during the app, even if the normal settings set one. Custom maxima must be in the policy's `max_khz` capabilities and also be a real firmware bin (the Stock alias is not a custom value; omit the policy instead). Custom values require `available: true`.
+- While the app is visible, anything the assignment does not set keeps the saved normal settings: a CPU maximum that is `null` or omitted uses the normal maximum, and a policy or GPU without its own minimum or governor keeps the normal minimum and governor. The same applies to saved-profile assignments, whose Stock minimums and Default governors leave those controls to the normal settings. An inherited minimum above the app's maximum for that policy is dropped (Stock minimum). Custom maxima must be in the policy's `max_khz` capabilities and also be a real firmware bin (the Stock alias is not a custom value; omit the policy instead). Custom values require `available: true`.
 - `list_app_assignments` returns each assignment as `package`, `label`, `type` (`profile`, `custom` or `auto_tune`), `profile`, `custom`, `auto_tune` and `active` (false for Auto Tune assignments while the setting is off).
 - Assignments only act while app detection is connected. `set_app_assignment` asks Android to start it if needed, but Android 12+ can refuse that while ClusterTune is in the background; the assignment is saved either way and takes effect once ClusterTune is opened or the device boots. Check `app_detection.connected`.
 
@@ -282,9 +282,19 @@ Android 15, PServer, two CPU policies (0 and 6), Adreno GPU. A release build sig
 
 - Governors: different governors on both policies in one call (`schedutil`/`conservative`), and governor + minimum + maximum together on policy 6, all applied and were reported in `requested_governor` and `normal`. After `am force-stop` of ClusterTune, the privileged host restored the owned governors and minimum, and a partial update that did not mention governors kept both governors and the minimum.
 - The first call after that restart returned `unavailable` with `reason: host_unavailable` and the host's startup error while the previous host was being replaced; the next call, about three seconds later, succeeded.
-- A custom assignment with a governor (`powersave`, 1785600 kHz on policy 0) applied while its app was focused and restored the saved governors and maxima after Home. As documented above, policies without their own minimum or governor ran at Stock minimum and the Default governor during the app.
+- A custom assignment with a governor (`powersave`, 1785600 kHz on policy 0) applied while its app was focused and restored the saved governors and maxima after Home. At that time, policies without their own minimum or governor ran at Stock minimum and the Default governor during the app; they now keep the normal settings (see the inheritance run below).
 - Auto Tune: with the experimental setting enabled through ClusterTune's Settings screen, an Auto Tune assignment (target 30 FPS) for the letter test app rendering every frame stepped policy 0 from 2400000 to 556800 kHz (its floor), policy 6 from 2438400 to 1689600 kHz and the GPU from 1100 to 734 MHz while holding about 60 FPS, with each step reported through `status`/`reason`. While the app first rendered no fresh frames, Auto Tune held the ceilings and reported `waiting_for_frames`/`frame_data_stale`.
 - A partial `set_values` during that session stopped Auto Tune and saved policy 0 as 2400000 kHz and the GPU as 1100 MHz, not Auto Tune's temporary 556800 kHz and 734 MHz; the governors and minimum were kept. Auto Tune stayed paused for that app.
 - Afterwards the assignment was removed, the Auto Tune setting turned back off, the test app uninstalled, and Medium Underclock restored to the original revision.
 
-Not covered: root execution and three-policy devices.
+## Hardware validation (2026-11-29, Retroid Pocket Duo)
+
+Android 16, Moorechip CQ7790S (three CPU policies 0/3/7, Adreno 722), PServer, dual display. ClusterTune was not installed before; a release build was installed fresh, tested through the ADB broadcast entry point (this firmware also has no `content` command), then uninstalled.
+
+- The new CQ7790S Small, Medium and Large bundled profiles were listed as `bundled` and each applied exactly (sysfs maxima matched the profile on all three policies).
+- Assignment inheritance, with normal settings of Medium plus `schedutil`/1017600 kHz on policy 0 and `conservative`/1459200 kHz on policy 7: a custom assignment that only set policy 3 (`powersave`, 1497600 kHz) kept the normal governors and requested minimums on policies 0 and 7 while the app was focused.
+- A Large profile assignment inherited the normal governors, kept the policy 0 floor and dropped a 1766400 kHz normal floor on policy 7 because Large caps that policy at 1651200 kHz. Home restored the normal settings each time.
+- This firmware holds the effective minimum at the maximum, so requested minimums were checked through `requested_min_khz` rather than sysfs.
+- Stock then released every requested minimum and governor and restored Stock maxima and `walt`; after uninstalling, no ClusterTune process remained and the minimum nodes were writable again.
+
+Not covered: root execution.
