@@ -33,3 +33,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // The API probe uses the same public contract that client apps copy or depend on.
+    "apiImplementation"(project(":api-contract"))
+}

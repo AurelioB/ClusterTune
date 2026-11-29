@@ -1,5 +1,6 @@
 package com.aure.clustertune.api
 
+import com.aure.clustertune.api.contract.ClusterTuneApi
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -26,7 +27,7 @@ class ShellApiReceiver : BroadcastReceiver() {
                 val request = shellApiRequest(values)
                 if (request == null) {
                     ExternalApiResponse(false, "invalid_argument",
-                        "Pass the method as --es ${ClusterTuneApiContract.SHELL_EXTRA_METHOD} and any argument as --es ${ClusterTuneApiContract.SHELL_EXTRA_ARG}")
+                        "Pass the method as --es ${ClusterTuneApi.Shell.EXTRA_METHOD} and any argument as --es ${ClusterTuneApi.Shell.EXTRA_ARG}")
                 } else {
                     ExternalApiRequests.execute(context, "adb shell", request.first, request.second, request.third)
                 }

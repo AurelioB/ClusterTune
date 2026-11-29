@@ -1,5 +1,6 @@
 package com.aure.clustertune.api
 
+import com.aure.clustertune.api.contract.ClusterTuneApi
 import android.content.ContentProvider
 import android.content.ContentProviderOperation
 import android.content.ContentProviderResult
@@ -49,7 +50,7 @@ class ClusterTuneApiProvider : ContentProvider() {
 
     override fun call(authority: String, method: String, arg: String?, extras: Bundle?): Bundle {
         enforceCaller()
-        require(authority == ClusterTuneApiContract.AUTHORITY) { "Unknown API authority" }
+        require(authority == ClusterTuneApi.AUTHORITY) { "Unknown API authority" }
         return call(method, arg, extras)
     }
 
@@ -64,9 +65,9 @@ class ClusterTuneApiProvider : ContentProvider() {
     private fun enforceCaller() {
         val ctx = requireNotNull(context)
         val uid = Binder.getCallingUid()
-        val granted = ctx.checkPermission(ClusterTuneApiContract.CONTROL_PERMISSION, Binder.getCallingPid(), uid) == PackageManager.PERMISSION_GRANTED
+        val granted = ctx.checkPermission(ClusterTuneApi.PERMISSION_CONTROL_PROFILES, Binder.getCallingPid(), uid) == PackageManager.PERMISSION_GRANTED
         if (!isExternalApiCallerAllowed(uid, Process.myUid(), granted)) {
-            throw SecurityException("ClusterTune API requires an explicit grant of ${ClusterTuneApiContract.CONTROL_PERMISSION}")
+            throw SecurityException("ClusterTune API requires an explicit grant of ${ClusterTuneApi.PERMISSION_CONTROL_PROFILES}")
         }
     }
 
@@ -93,9 +94,9 @@ class ClusterTuneApiProvider : ContentProvider() {
 }
 
 internal fun ExternalApiResponse.toBundle(): Bundle = Bundle().apply {
-    putInt(ClusterTuneApiContract.EXTRA_API_VERSION, ClusterTuneApiContract.VERSION)
-    putBoolean(ClusterTuneApiContract.RESULT_OK, ok)
-    putString(ClusterTuneApiContract.RESULT_CODE, code)
-    message?.let { putString(ClusterTuneApiContract.RESULT_MESSAGE, it.take(1000)) }
-    putString(ClusterTuneApiContract.RESULT_DATA, data.toString())
+    putInt(ClusterTuneApi.Result.API_VERSION, ClusterTuneApi.VERSION)
+    putBoolean(ClusterTuneApi.Result.OK, ok)
+    putString(ClusterTuneApi.Result.CODE, code)
+    message?.let { putString(ClusterTuneApi.Result.MESSAGE, it.take(1000)) }
+    putString(ClusterTuneApi.Result.DATA, data.toString())
 }

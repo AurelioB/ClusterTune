@@ -1,5 +1,6 @@
 package com.aure.clustertune.api
 
+import com.aure.clustertune.api.contract.ClusterTuneApi
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
@@ -29,9 +30,9 @@ import kotlinx.coroutines.launch
  * Auto Tune ceiling steps are deliberately not signalled, only session start/stop/target.
  */
 internal object ExternalApiChanges {
-    val STATE_URI: Uri = "${ClusterTuneApiContract.URI}/${ClusterTuneApiContract.PATH_STATE}".toUri()
-    val PROFILES_URI: Uri = "${ClusterTuneApiContract.URI}/${ClusterTuneApiContract.PATH_PROFILES}".toUri()
-    val ASSIGNMENTS_URI: Uri = "${ClusterTuneApiContract.URI}/${ClusterTuneApiContract.PATH_APP_ASSIGNMENTS}".toUri()
+    val STATE_URI: Uri = "${ClusterTuneApi.URI}/${ClusterTuneApi.PATH_STATE}".toUri()
+    val PROFILES_URI: Uri = "${ClusterTuneApi.URI}/${ClusterTuneApi.PATH_PROFILES}".toUri()
+    val ASSIGNMENTS_URI: Uri = "${ClusterTuneApi.URI}/${ClusterTuneApi.PATH_APP_ASSIGNMENTS}".toUri()
 
     private val installed = AtomicBoolean(false)
     @Volatile private var resolver: ContentResolver? = null

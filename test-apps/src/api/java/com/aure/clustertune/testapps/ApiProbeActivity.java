@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Process;
 import android.widget.TextView;
+import com.aure.clustertune.api.contract.ClusterTuneApi;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -17,8 +18,8 @@ import java.util.ArrayList;
 
 /** API-only test flavor. Probes discovery and unsupported methods; never requests a clock change. */
 public final class ApiProbeActivity extends Activity {
-    private static final Uri URI = Uri.parse("content://com.aure.clustertune.api");
-    private static final String PERMISSION = "com.aure.clustertune.permission.CONTROL_PROFILES";
+    private static final Uri URI = Uri.parse(ClusterTuneApi.URI);
+    private static final String PERMISSION = ClusterTuneApi.PERMISSION_CONTROL_PROFILES;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -47,9 +48,9 @@ public final class ApiProbeActivity extends Activity {
             ContentResolver resolver = getContentResolver();
             switch (operation) {
                 case "call":
-                    Bundle reply = resolver.call(URI, "get_api_info", null, null);
-                    if (reply == null || !reply.getBoolean("ok")) throw new IllegalStateException("Invalid API reply");
-                    result.put("data", new JSONObject(reply.getString("data")));
+                    Bundle reply = resolver.call(URI, ClusterTuneApi.Method.GET_API_INFO, null, null);
+                    if (reply == null || !reply.getBoolean(ClusterTuneApi.Result.OK)) throw new IllegalStateException("Invalid API reply");
+                    result.put("data", new JSONObject(reply.getString(ClusterTuneApi.Result.DATA)));
                     result.put("status", "allowed");
                     break;
                 case "query": resolver.query(URI, null, null, null, null); break;

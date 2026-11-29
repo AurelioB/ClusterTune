@@ -1,5 +1,6 @@
 package com.aure.clustertune.api
 
+import com.aure.clustertune.api.contract.ClusterTuneApi
 import com.aure.clustertune.data.ResolvedPerformanceTarget
 import com.aure.clustertune.data.StoredNormalSettings
 import com.aure.clustertune.data.resolveLegacyStockBaseline
@@ -82,11 +83,11 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
             fail("invalid_argument", "Request is too large")
         }
         val data = when (method) {
-            ClusterTuneApiContract.GET_API_INFO -> {
+            ClusterTuneApi.Method.GET_API_INFO -> {
                 requireNoArgument(arg)
                 apiInfo()
             }
-            ClusterTuneApiContract.LIST_PROFILES -> {
+            ClusterTuneApi.Method.LIST_PROFILES -> {
                 requireNoArgument(arg)
                 val state = backend.readState()
                 buildJsonObject {
@@ -94,23 +95,23 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
                     put("profiles", JsonArray(state.displayProfiles.map(::profileJson)))
                 }
             }
-            ClusterTuneApiContract.GET_CAPABILITIES -> {
+            ClusterTuneApi.Method.GET_CAPABILITIES -> {
                 requireNoArgument(arg)
                 capabilitiesJson(backend.readState())
             }
-            ClusterTuneApiContract.GET_CURRENT -> {
+            ClusterTuneApi.Method.GET_CURRENT -> {
                 requireNoArgument(arg)
                 val state = backend.readState()
                 requireAvailable(state)
                 currentJson(state, backend.readContext())
             }
-            ClusterTuneApiContract.APPLY_PROFILE -> {
+            ClusterTuneApi.Method.APPLY_PROFILE -> {
                 val profileId = requireIdentifier(arg, "A profile ID is required")
                 val state = backend.readState()
                 requireAvailable(state)
                 applyTarget(state, resolveProfile(state, profileId), expectedRevision)
             }
-            ClusterTuneApiContract.SET_VALUES -> {
+            ClusterTuneApi.Method.SET_VALUES -> {
                 val patch = parsePatch(arg)
                 val state = backend.readState()
                 requireAvailable(state)
@@ -122,12 +123,12 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
                 // always conditional on them, even when the caller supplied no revision.
                 applyTarget(state, target, expectedRevision ?: baseRevision)
             }
-            ClusterTuneApiContract.LIST_APP_ASSIGNMENTS -> {
+            ClusterTuneApi.Method.LIST_APP_ASSIGNMENTS -> {
                 requireNoArgument(arg)
                 assignmentsJson(backend.readState(), backend.readContext())
             }
-            ClusterTuneApiContract.SET_APP_ASSIGNMENT -> setAssignment(parseAssignment(arg))
-            ClusterTuneApiContract.CLEAR_APP_ASSIGNMENT -> {
+            ClusterTuneApi.Method.SET_APP_ASSIGNMENT -> setAssignment(parseAssignment(arg))
+            ClusterTuneApi.Method.CLEAR_APP_ASSIGNMENT -> {
                 val packageName = requirePackageName(requireIdentifier(arg, "A package name is required"))
                 buildJsonObject { put("removed", backend.deleteAssignment(packageName)) }
             }
@@ -298,15 +299,15 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
 
     private fun parseExtras(method: String, extras: Map<String, Any?>): String? {
         rejectUnknownKeys(extras.keys, EXTRA_KEYS, "Unsupported extras")
-        if (ClusterTuneApiContract.EXTRA_API_VERSION in extras) {
-            val version = extras[ClusterTuneApiContract.EXTRA_API_VERSION]
-            if (version !is Int || version != ClusterTuneApiContract.VERSION) {
-                fail("unsupported_version", "Supported API version: ${ClusterTuneApiContract.VERSION}")
+        if (ClusterTuneApi.Extra.API_VERSION in extras) {
+            val version = extras[ClusterTuneApi.Extra.API_VERSION]
+            if (version !is Int || version != ClusterTuneApi.VERSION) {
+                fail("unsupported_version", "Supported API version: ${ClusterTuneApi.VERSION}")
             }
         }
-        if (ClusterTuneApiContract.EXTRA_EXPECTED_REVISION !in extras) return null
+        if (ClusterTuneApi.Extra.EXPECTED_REVISION !in extras) return null
         requireArgument(method in ClusterTuneApiContract.NORMAL_MUTATIONS, "expected_revision applies only to apply_profile and set_values")
-        val revision = extras[ClusterTuneApiContract.EXTRA_EXPECTED_REVISION]
+        val revision = extras[ClusterTuneApi.Extra.EXPECTED_REVISION]
         requireArgument(revision is String && REVISION_PATTERN.matches(revision), "expected_revision must be a revision from get_current")
         return revision as String
     }
@@ -383,9 +384,9 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
     )
 
     private companion object {
-        val EXTRA_KEYS = setOf(ClusterTuneApiContract.EXTRA_API_VERSION, ClusterTuneApiContract.EXTRA_EXPECTED_REVISION)
+        val EXTRA_KEYS = setOf(ClusterTuneApi.Extra.API_VERSION, ClusterTuneApi.Extra.EXPECTED_REVISION)
         val MUTATIONS = ClusterTuneApiContract.NORMAL_MUTATIONS +
-            setOf(ClusterTuneApiContract.SET_APP_ASSIGNMENT, ClusterTuneApiContract.CLEAR_APP_ASSIGNMENT)
+            setOf(ClusterTuneApi.Method.SET_APP_ASSIGNMENT, ClusterTuneApi.Method.CLEAR_APP_ASSIGNMENT)
         val REVISION_PATTERN = Regex("[0-9a-f]{16}")
         const val MAX_TARGET_FPS = 1000
     }
@@ -531,17 +532,17 @@ private fun JsonObjectBuilder.putAvailability(state: TunerState) {
 }
 
 private fun apiInfo() = buildJsonObject {
-    put("api_version", ClusterTuneApiContract.VERSION)
+    put("api_version", ClusterTuneApi.VERSION)
     put("methods", strings(ClusterTuneApiContract.METHODS))
-    put("permission", ClusterTuneApiContract.CONTROL_PERMISSION)
+    put("permission", ClusterTuneApi.PERMISSION_CONTROL_PROFILES)
     put("cpu_frequency_unit", "kHz")
     put("gpu_frequency_unit", "Hz")
-    put("extras", strings(listOf(ClusterTuneApiContract.EXTRA_API_VERSION, ClusterTuneApiContract.EXTRA_EXPECTED_REVISION)))
+    put("extras", strings(listOf(ClusterTuneApi.Extra.API_VERSION, ClusterTuneApi.Extra.EXPECTED_REVISION)))
     put("notification_uris", strings(listOf(
-        ClusterTuneApiContract.PATH_STATE,
-        ClusterTuneApiContract.PATH_PROFILES,
-        ClusterTuneApiContract.PATH_APP_ASSIGNMENTS,
-    ).map { "${ClusterTuneApiContract.URI}/$it" }))
+        ClusterTuneApi.PATH_STATE,
+        ClusterTuneApi.PATH_PROFILES,
+        ClusterTuneApi.PATH_APP_ASSIGNMENTS,
+    ).map { "${ClusterTuneApi.URI}/$it" }))
 }
 
 private fun controlsCpuJson(ids: Collection<Int>, maximums: Map<Int, Int>, controls: ProfileControls) =

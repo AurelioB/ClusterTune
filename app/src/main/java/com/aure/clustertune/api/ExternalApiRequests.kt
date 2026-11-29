@@ -1,5 +1,6 @@
 package com.aure.clustertune.api
 
+import com.aure.clustertune.api.contract.ClusterTuneApi
 import android.content.Context
 import com.aure.clustertune.AppContainer
 import kotlinx.coroutines.sync.Mutex
@@ -30,18 +31,18 @@ internal object ExternalApiRequests {
  * Returns null when the method is missing or a reserved field has the wrong type.
  */
 internal fun shellApiRequest(intentExtras: Map<String, Any?>): Triple<String, String?, Map<String, Any?>>? {
-    val method = intentExtras[ClusterTuneApiContract.SHELL_EXTRA_METHOD] as? String ?: return null
-    val arg = intentExtras[ClusterTuneApiContract.SHELL_EXTRA_ARG]
+    val method = intentExtras[ClusterTuneApi.Shell.EXTRA_METHOD] as? String ?: return null
+    val arg = intentExtras[ClusterTuneApi.Shell.EXTRA_ARG]
     if (arg != null && arg !is String) return null
-    val extras = intentExtras - ClusterTuneApiContract.SHELL_EXTRA_METHOD - ClusterTuneApiContract.SHELL_EXTRA_ARG
+    val extras = intentExtras - ClusterTuneApi.Shell.EXTRA_METHOD - ClusterTuneApi.Shell.EXTRA_ARG
     return Triple(method, arg as String?, extras)
 }
 
 /** The same reply as the provider's Bundle, as one JSON object with `data` nested. */
 internal fun ExternalApiResponse.toJson(): JsonObject = buildJsonObject {
-    put(ClusterTuneApiContract.EXTRA_API_VERSION, ClusterTuneApiContract.VERSION)
-    put(ClusterTuneApiContract.RESULT_OK, ok)
-    put(ClusterTuneApiContract.RESULT_CODE, code)
-    put(ClusterTuneApiContract.RESULT_MESSAGE, message?.take(1000)?.let(::JsonPrimitive) ?: JsonNull)
-    put(ClusterTuneApiContract.RESULT_DATA, data)
+    put(ClusterTuneApi.Result.API_VERSION, ClusterTuneApi.VERSION)
+    put(ClusterTuneApi.Result.OK, ok)
+    put(ClusterTuneApi.Result.CODE, code)
+    put(ClusterTuneApi.Result.MESSAGE, message?.take(1000)?.let(::JsonPrimitive) ?: JsonNull)
+    put(ClusterTuneApi.Result.DATA, data)
 }

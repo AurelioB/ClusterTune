@@ -1,5 +1,6 @@
 package com.aure.clustertune.api
 
+import com.aure.clustertune.api.contract.ClusterTuneApi
 import android.content.ContentProviderOperation
 import android.content.ContentValues
 import android.database.ContentObserver
@@ -26,7 +27,7 @@ import org.junit.runner.RunWith
 class ClusterTuneApiProviderTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val resolver get() = context.contentResolver
-    private val uri = Uri.parse(ClusterTuneApiContract.URI)
+    private val uri = Uri.parse(ClusterTuneApi.URI)
 
     private fun call(method: String, arg: String? = null, extras: Bundle? = null) = resolver.call(uri, method, arg, extras)!!
     private fun Bundle.data(): JsonObject = Json.parseToJsonElement(getString("data")!!).jsonObject
@@ -80,7 +81,7 @@ class ClusterTuneApiProviderTest {
             "bulkInsert" to { resolver.bulkInsert(uri, emptyArray()) },
             "update" to { resolver.update(uri, ContentValues(), null, null) },
             "delete" to { resolver.delete(uri, null, null) },
-            "applyBatch" to { resolver.applyBatch(ClusterTuneApiContract.AUTHORITY, arrayListOf(ContentProviderOperation.newDelete(uri).build())) },
+            "applyBatch" to { resolver.applyBatch(ClusterTuneApi.AUTHORITY, arrayListOf(ContentProviderOperation.newDelete(uri).build())) },
             "openFile" to { resolver.openFileDescriptor(uri, "r") },
         )
         attempts.forEach { (name, attempt) ->
@@ -104,7 +105,7 @@ class ClusterTuneApiProviderTest {
         val changed = CountDownLatch(1)
         val observer = object : ContentObserver(Handler(thread.looper)) {
             override fun onChange(selfChange: Boolean, changedUri: Uri?) {
-                if (changedUri?.lastPathSegment == ClusterTuneApiContract.PATH_APP_ASSIGNMENTS) changed.countDown()
+                if (changedUri?.lastPathSegment == ClusterTuneApi.PATH_APP_ASSIGNMENTS) changed.countDown()
             }
         }
         resolver.registerContentObserver(uri, true, observer)
