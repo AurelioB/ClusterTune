@@ -112,6 +112,13 @@
             android:grantUriPermissions="false"
             tools:ignore="ExportedContentProvider" />
 
+        <!-- ADB fallback for firmware without the `content` command. Only senders holding
+             DUMP (the ADB shell, root and the system) can deliver to it. -->
+        <receiver
+            android:name=".api.ShellApiReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

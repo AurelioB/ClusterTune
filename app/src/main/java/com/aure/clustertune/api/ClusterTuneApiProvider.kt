@@ -13,19 +13,14 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.Process
-import com.aure.clustertune.AppContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * The provider has no static manifest permission because adb's shell UID must also reach it.
  * Every entry point enforces the same runtime permission/UID check before using any app data.
  */
 class ClusterTuneApiProvider : ContentProvider() {
-    private val container by lazy { AppContainer(requireNotNull(context)) }
-    private val requests = Mutex()
 
     // Provider construction must stay cheap: no host, datastore, observer or coroutine until use.
     override fun onCreate(): Boolean = true
@@ -41,12 +36,11 @@ class ClusterTuneApiProvider : ContentProvider() {
         }
         val identity = Binder.clearCallingIdentity()
         return try {
-            val validationFailure = validateExtras(extras)
-            val response = validationFailure ?: runBlocking(Dispatchers.IO) {
-                requests.withLock {
-                    ExternalApiService(PerformanceExternalApiBackend(container, callerLabel)).execute(method, arg)
+            val response = readExtras(extras)?.let { values ->
+                runBlocking(Dispatchers.IO) {
+                    ExternalApiRequests.execute(requireNotNull(context), callerLabel, method, arg, values)
                 }
-            }
+            } ?: ExternalApiResponse(false, "invalid_argument", "Invalid extras")
             response.toBundle()
         } finally {
             Binder.restoreCallingIdentity(identity)
@@ -59,20 +53,12 @@ class ClusterTuneApiProvider : ContentProvider() {
         return call(method, arg, extras)
     }
 
-    private fun validateExtras(extras: Bundle?): ExternalApiResponse? {
-        return try {
-            if (extras == null || extras.isEmpty) return null
-            if (extras.keySet() != setOf(ClusterTuneApiContract.EXTRA_API_VERSION)) {
-                return ExternalApiResponse(false, "invalid_argument", "Only the api_version extra is supported")
-            }
-            @Suppress("DEPRECATION")
-            val version = extras.get(ClusterTuneApiContract.EXTRA_API_VERSION)
-            if (version !is Int || version != ClusterTuneApiContract.VERSION) {
-                ExternalApiResponse(false, "unsupported_version", "Supported API version: ${ClusterTuneApiContract.VERSION}")
-            } else null
-        } catch (_: RuntimeException) {
-            ExternalApiResponse(false, "invalid_argument", "Invalid extras")
-        }
+    /** Unparcels caller extras as plain values; the service validates keys and types. Null if unreadable. */
+    private fun readExtras(extras: Bundle?): Map<String, Any?>? = try {
+        @Suppress("DEPRECATION")
+        extras?.takeUnless { it.isEmpty }?.let { bundle -> bundle.keySet().associateWith { bundle.get(it) } }.orEmpty()
+    } catch (_: RuntimeException) {
+        null
     }
 
     private fun enforceCaller() {

@@ -102,10 +102,18 @@ class PerformanceRepository(
     private val settingsStorage: SettingsStorage,
     private val gpuDetector: GpuPolicyDetector? = null,
     private val hostClient: ClusterTuneHostClient,
+    /** Called after every successful privileged apply, from any automatic or manual path. */
+    private val onHardwareStateChanged: () -> Unit = {},
 ) : AdaptiveTuneBackend {
     val historyLogger = HistoryLogger(profileStorage, settingsStorage)
 
     class SupersededManualApplyException : Exception("Manual apply superseded")
+
+    /** A caller-supplied precondition was false when the apply reached the process-wide lock. */
+    class ApplyPreconditionFailedException : Exception("Apply precondition no longer holds")
+
+    /** Last privileged-host snapshot failure, cleared by the next successful snapshot. */
+    @Volatile private var lastHostSnapshotError: String? = null
 
     companion object {
         @Volatile
@@ -127,6 +135,8 @@ class PerformanceRepository(
         val verificationPassed: Boolean,
         val commandOutput: String?,
         val actualGpuMaxFrequencyHz: Int? = null,
+        /** True only when this apply requested and completed normal-state persistence. */
+        val normalStatePersisted: Boolean = false,
     )
 
     data class AppProfileApplyOutcome(
@@ -282,6 +292,7 @@ class PerformanceRepository(
                             // warm host usable while the resolver refreshes its
                             // selected-method state.
                             isPrivilegedHostAvailable = host != null,
+                            privilegedHostError = if (host == null) lastHostSnapshotError else null,
                             privilegedExecutionMethodId = hostClient.selectedMethodId,
                             policies = policies,
                             actualValues = actualValues,
@@ -701,6 +712,7 @@ class PerformanceRepository(
         manualRequestToken: Long? = null,
         onHardwareApplied: (suspend (ApplyOutcome) -> Unit)? = null,
         controls: ProfileControls = ProfileControls(),
+        precondition: (suspend () -> Boolean)? = null,
     ): Result<ApplyOutcome> = applyValuesInternal(
         policies = policies,
         selectedValues = selectedValues,
@@ -712,6 +724,7 @@ class PerformanceRepository(
         manualRequestToken = manualRequestToken,
         onHardwareApplied = onHardwareApplied,
         controls = controls,
+        precondition = precondition,
     )
 
     private fun clientSnapshotOrThrow() = hostClient.readSnapshot()
@@ -728,11 +741,17 @@ class PerformanceRepository(
         manualRequestToken: Long? = null,
         onHardwareApplied: (suspend (ApplyOutcome) -> Unit)? = null,
         controls: ProfileControls = ProfileControls(),
+        precondition: (suspend () -> Boolean)? = null,
     ): Result<ApplyOutcome> {
         AdaptiveTuneRuntime.invalidate("A fixed profile superseded Auto Tune")
         return processApplyMutex.withLock {
             if (manualRequestToken != null && !isLatestManualRequest(manualRequestToken)) {
                 return@withLock Result.failure(SupersededManualApplyException())
+            }
+            // Evaluated under the same lock as the write, so no other apply can change
+            // the state the caller is conditioning on between this check and the host call.
+            if (precondition != null && !precondition()) {
+                return@withLock Result.failure(ApplyPreconditionFailedException())
             }
             applyValuesLocked(policies, selectedValues, isReset, appliedDisplayProfileId, persistNormalState, allowObservedMaxValues, gpuPolicy, selectedGpuMaxFrequencyHz, manualRequestToken, onHardwareApplied, controls = controls)
         }
@@ -799,14 +818,16 @@ class PerformanceRepository(
             historyLogger.recovered("profile-apply")
             if (!maximumsOnly) processEffectiveControls = controls
             refreshLiveValues()
+            onHardwareStateChanged()
             if (manualRequestToken == null || isLatestManualRequest(manualRequestToken)) {
                 onHardwareApplied?.invoke(outcome)
             }
+            var persisted = false
             if (persistNormalState) {
                 if (manualRequestToken != null && !isLatestManualRequest(manualRequestToken)) {
                     return Result.failure(SupersededManualApplyException())
                 }
-                runCatching {
+                persisted = runCatching {
                     profileStorage.persistNormalProfileState(
                         policies.associate { it.id to filtered.getValue(it.id) },
                         appliedDisplayProfileId,
@@ -818,9 +839,9 @@ class PerformanceRepository(
                     )
                 }.onFailure { error ->
                     Log.e("PerformanceRepository", "Hardware apply succeeded but persistence failed", error)
-                }
+                }.isSuccess
             }
-            Result.success(outcome)
+            Result.success(outcome.copy(normalStatePersisted = persisted))
         }
     }
 
@@ -937,7 +958,9 @@ class PerformanceRepository(
                 )
             }
             Triple(policies, state, gpu)
-        }.getOrNull()
+        }.onSuccess { lastHostSnapshotError = null }
+            .onFailure { lastHostSnapshotError = it.message ?: it.javaClass.simpleName }
+            .getOrNull()
     }
 
 
@@ -1295,8 +1318,9 @@ class PerformanceRepository(
         profileStorage.deleteAppProfileAssignmentsForProfile(profileId)
     }
 
-    suspend fun saveAppProfileAssignment(assignment: AppProfileAssignment) {
-        if (assignment.packageName.isBlank() || !assignment.hasValidTarget) return
+    /** Returns whether the assignment was stored; invalid or unresolvable targets are ignored. */
+    suspend fun saveAppProfileAssignment(assignment: AppProfileAssignment): Boolean {
+        if (assignment.packageName.isBlank() || !assignment.hasValidTarget) return false
         if (assignment.isAutoTune) {
             requireAutoTuneEnabled()
             profileStorage.saveAppProfileAssignment(
@@ -1308,7 +1332,7 @@ class PerformanceRepository(
                     customGpuMaxFrequencyHz = null,
                 ),
             )
-            return
+            return true
         }
         val state = observeState().first()
         if (assignment.isCustom) {
@@ -1318,8 +1342,8 @@ class PerformanceRepository(
             val validGpu = assignment.customGpuMaxFrequencyHz?.takeIf { value ->
                 state.gpuPolicy?.let { isValidGpuValue(it, value) } == true
             }
-            if (assignment.customGpuMaxFrequencyHz != null && validGpu == null) return
-            if (validValues.isEmpty() && validGpu == null && assignment.customControls.isEmpty) return
+            if (assignment.customGpuMaxFrequencyHz != null && validGpu == null) return false
+            if (validValues.isEmpty() && validGpu == null && assignment.customControls.isEmpty) return false
             validateProfileControls(assignment.customControls, state.policies, validValues, state.gpuPolicy)
             profileStorage.saveAppProfileAssignment(
                 assignment.copy(
@@ -1330,9 +1354,9 @@ class PerformanceRepository(
                     autoTuneTargetFps = null,
                 ),
             )
-            return
+            return true
         }
-        val profile = state.displayProfiles.firstOrNull { it.id == assignment.profileId } ?: return
+        val profile = state.displayProfiles.firstOrNull { it.id == assignment.profileId } ?: return false
         profileStorage.saveAppProfileAssignment(
             assignment.copy(
                 appLabel = assignment.appLabel.ifBlank { assignment.packageName },
@@ -1343,11 +1367,11 @@ class PerformanceRepository(
                 autoTuneTargetFps = null,
             ),
         )
+        return true
     }
 
-    suspend fun deleteAppProfileAssignment(packageName: String) {
+    suspend fun deleteAppProfileAssignment(packageName: String): Boolean =
         profileStorage.deleteAppProfileAssignment(packageName)
-    }
 
     /** Applies the least restrictive envelope requested by every assigned app currently visible. */
     suspend fun applyVisibleAppProfilesTemporarily(

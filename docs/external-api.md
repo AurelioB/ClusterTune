@@ -1,6 +1,6 @@
 # External API (version 1)
 
-ClusterTune exposes one standard Android `ContentProvider.call` interface for authorized apps and ADB. It lists profiles, applies a named profile, reads the live limits/governors, lists supported settings, and applies custom settings. It does not open ClusterTune, show a toast, or add a service, timer, or polling loop.
+ClusterTune exposes one standard Android `ContentProvider.call` interface for authorized apps and ADB. It lists profiles, applies a named profile, reads the live limits/governors and the saved normal settings, lists supported settings, applies custom settings, and manages per-app assignments (saved profile, custom values or Auto Tune). It does not open ClusterTune, show a toast, or add a service, timer, or polling loop. Optional change notifications reuse Android's `ContentObserver` mechanism.
 
 - Authority: `com.aure.clustertune.api`
 - URI: `content://com.aure.clustertune.api`
@@ -66,6 +66,18 @@ The user can revoke the permission through Android. Authorization is checked afr
 
 `call` is the sole data interface. Query/insert/update/delete, file access, batches, MIME types and other provider data methods expose no app data. They enforce the same caller check and otherwise throw `UnsupportedOperationException`. Android may turn a failed MIME lookup into `null` at the client.
 
+### Change notifications
+
+Register a `ContentObserver` on `content://com.aure.clustertune.api` with `notifyForDescendants = true` instead of polling. Notifications carry no data: re-read with the matching method.
+
+| URI | Signalled when |
+| --- | --- |
+| `…/state` | Any successful CPU/GPU apply (manual, API, app profile, sleep, boot), a change to the saved normal settings, or Auto Tune starting, stopping or changing target. Individual Auto Tune ceiling steps and firmware-initiated changes are not signalled. |
+| `…/profiles` | A profile is created, edited, deleted or reordered. |
+| `…/app_assignments` | An app assignment changes or the Auto Tune setting is toggled. |
+
+Observing does not require the permission because the provider cannot declare a static permission without blocking ADB; the signals reveal only that something changed. Observers are registered with Android, not ClusterTune, and add no ClusterTune work.
+
 ## Methods and responses
 
 Every reply is an Android `Bundle` with these fields:
@@ -76,20 +88,23 @@ Every reply is an Android `Bundle` with these fields:
 | `ok` | Boolean | Whether the operation succeeded |
 | `code` | String | `ok`, or an error code below |
 | `message` | String | Explanation on failure; not intended for parsing |
-| `data` | String | A JSON object; `{}` on failure |
+| `data` | String | A JSON object; on failure `{}` or failure details such as `reason` or `revision` |
 
-Only the optional integer `api_version: 1` is accepted in extras. Unknown extras or unsupported versions fail explicitly. Read methods take `arg = null`. Method names are case-sensitive. Clients should tolerate new response fields and use IDs rather than display names.
+Accepted extras: the optional integer `api_version: 1`, and the optional string `expected_revision` for `apply_profile` and `set_values` only. Unknown extras, unsupported versions or misplaced revisions fail explicitly. Read methods take `arg = null`. Method names are case-sensitive. Clients should tolerate new response fields and use IDs rather than display names. Failures may include fields in `data` (for example `reason` for `unavailable` and `revision` for `conflict`).
 
 | Method | `arg` | JSON in `data` |
 | --- | --- | --- |
-| `get_api_info` | null | Version, methods, permission, frequency units; no hardware access |
-| `list_profiles` | null | `available`, `profiles` in the UI's order, including Stock when CPU policies are known |
-| `get_capabilities` | null | `available`, CPU policy IDs/cores, valid frequency lists, Stock reference frequencies, available governors, optional GPU |
-| `get_current` | null | Live limits, effective governors, requested overrides, matching fixed profile if known, Auto Tune status |
-| `apply_profile` | A profile ID from `list_profiles` | `applied: true`, requested profile identity and verified maximum-limit readback |
-| `set_values` | A JSON settings object below | `applied: true`, `profile: null` and verified maximum-limit readback |
+| `get_api_info` | null | Version, methods, permission, frequency units, accepted extras, notification URIs; no hardware access |
+| `list_profiles` | null | Availability fields, `profiles` in the UI's order, including Stock when CPU policies are known |
+| `get_capabilities` | null | Availability fields, CPU policy IDs/cores, valid frequency lists, Stock reference frequencies, available governors, optional GPU |
+| `get_current` | null | Live limits, effective governors, requested overrides, matching fixed profile, saved normal settings and `revision`, effective owner, Auto Tune and app-detection status |
+| `apply_profile` | A profile ID from `list_profiles` | `applied: true`, requested profile identity, verified maximum-limit readback, new `revision` |
+| `set_values` | A JSON settings object below | `applied: true`, `profile: null`, verified maximum-limit readback, new `revision` |
+| `list_app_assignments` | null | `auto_tune_enabled`, `app_detection`, `assignments` |
+| `set_app_assignment` | A JSON assignment object below | The stored `assignment` and `app_detection` status |
+| `clear_app_assignment` | A package name | `removed`: whether an assignment existed |
 
-`available: false` means the privileged host could not be used or there are no tunable CPU policies. Discovery can still list stored profiles and any readable policy information. Reads of live current settings and all mutations fail with `unavailable` in this state.
+Availability fields are `available`, `unavailable_reason` and `execution_method` (`pserver`, `root` or null). `available: false` means the privileged host could not be used or there are no tunable CPU policies. Discovery can still list stored profiles and any readable policy information. Reads of live current settings and all CPU/GPU mutations fail with `unavailable` in this state; its `data` contains `reason`, `execution_method` and `host_error`. Reasons are `no_execution_method` (neither PServer nor root works), `host_unavailable` (a method was found, but the privileged host could not be started or queried; `host_error` explains why when known) and `no_cpu_policies`.
 
 `list_profiles` returns each profile as:
 
@@ -107,13 +122,21 @@ Numbers/governors here are examples only. A profile's null minimum means **Stock
 
 CPU capabilities contain `id`, `cores`, `min_khz` and `max_khz` arrays, `stock_min_khz`, `stock_max_khz` and a `governors` array. The Stock minimum reference is the lowest advertised candidate; the legacy automatic Stock mode can choose a different accepted candidate if firmware rejects it. GPU capabilities contain `max_hz`, `stock_max_hz`, `governors`, or are null when unavailable. No GPU minimum setter is exposed in version 1. An empty governor list means that governor cannot be selected through this API. Stock maxima may be above the highest selectable frequency advertised by firmware; the API accepts that Stock alias.
 
-`get_current` reports effective `min_khz`, `max_khz` and `governor` for each CPU, plus `requested_min_khz` and `requested_governor`. The requested fields are the app process's known explicit overrides; null means Stock/Default or no known override. GPU reports `max_hz`, `governor` and `requested_governor`. These are frequency limits, **not instantaneous clock speeds**. Firmware boosts can make the effective minimum higher than a requested minimum. A missing/unreadable field is null.
+`get_current` reports effective `min_khz`, `max_khz` and `governor` for each CPU, plus `requested_min_khz` and `requested_governor`. The requested fields are the overrides this ClusterTune process last applied; after ClusterTune's process restarts they are null until the next apply, so use `normal` for the saved request. GPU reports `max_hz`, `governor` and `requested_governor`. These are frequency limits, **not instantaneous clock speeds**. Firmware boosts can make the effective minimum higher than a requested minimum. A missing/unreadable field is null.
 
-`profile` is `{ "id": "…", "name": "…" }` only when the live settings match a known fixed profile; it is null for custom/unrecognized settings or active Auto Tune. `auto_tune` contains `active` and `target_fps`. A matching profile can differ from the most recently selected normal profile while app/sleep automation is active.
+`profile` is `{ "id": "…", "name": "…" }` only when the live settings match a known fixed profile; it is null for custom/unrecognized settings or active Auto Tune. A matching profile can differ from the most recently selected normal profile while app/sleep automation is active.
+
+`get_current` also contains:
+
+- `execution_method`: `pserver`, `root` or null.
+- `normal`: the saved normal settings that ClusterTune restores after app, sleep and Auto Tune overrides, resolved exactly as those restores resolve them: `revision`, `profile` (null for custom values), `cpu` entries with `min_khz`/`max_khz`/`governor`, and `gpu` with `max_hz`/`governor`.
+- `effective`: who owns the applied settings, as ClusterTune last recorded it: `source` (`normal`, `app`, `combined`, `sleep`, `manual` or `stock`), `id`, `name` and contributing `packages`; null before ClusterTune records one.
+- `auto_tune`: `enabled` (the experimental setting), `active`, `target_fps` and the tuned `package` while active, plus diagnostics from the latest session: `status` (for example `waiting_for_frames`, `optimizing`, `monitoring`, `stopped`), `reason` (for example `frame_data_stale`, `efficiency_trim`, `healthy_at_floor`), `measured_fps`, `frame_backend` and a human-readable `message`. Include these when reporting an Auto Tune problem.
+- `app_detection`: `connected` and the last connection `error`. App assignments and Auto Tune only act while app detection is connected.
 
 ## Custom settings
 
-Pass a JSON object as `arg` to `set_values`. It is a partial update to the current applied settings:
+Pass a JSON object as `arg` to `set_values`. It is a partial update to the **saved normal settings** reported by `get_current.normal`, not to whatever happens to be applied live. Live values can be temporary Auto Tune ceilings or an app/sleep override; building on them would save those temporary values as the normal settings.
 
 ```json
 {
@@ -124,22 +147,46 @@ Pass a JSON object as `arg` to `set_values`. It is a partial update to the curre
 }
 ```
 
-- Omitted policies, fields and domains keep their current maxima and known requested overrides.
+- Omitted policies, fields and domains keep their saved normal values. Invalid or missing saved settings resolve to Stock, and an unset GPU value resolves to the Stock GPU ceiling, matching ClusterTune's own normal restores.
 - `min_khz: null` selects Stock minimum mode. An explicit lowest numeric minimum remains an explicit protected floor.
 - `max_khz: null` selects that CPU's Stock maximum. `max_hz: null` selects the GPU's Stock maximum.
 - `governor: null` selects Default, releasing ClusterTune's override and restoring the governor it originally replaced when it still owns that setting.
-- Values must be positive integers and appear in the device's relevant capability list (or its Stock maximum alias). Minimum must not exceed maximum. Unknown IDs, unknown fields, duplicate CPU IDs, unsupported governors and GPU requests without GPU support are rejected before applying anything. Values are rejected rather than silently rounded or clamped.
+- Supplied values must be positive integers and appear in the device's relevant capability list (or its Stock maximum alias). Minimum must not exceed maximum. Unknown IDs, unknown fields, duplicate CPU IDs, unsupported governors and GPU requests without GPU support are rejected with `invalid_argument` before applying anything. Values are rejected rather than silently rounded or clamped.
+- A saved profile whose own values or controls are no longer supported by this device fails with `unsupported` from `apply_profile`, because the caller did not supply those values.
 - A request must contain at least one setting. There can be at most 64 CPU entries, and `arg` is limited to 32,768 characters. Discovery replies are limited to 262,144 characters.
 
 Changes use the same serialized manual-apply path as the UI. A fixed apply preempts active Auto Tune, saves the normal settings for subsequent restores, and records the apply in existing History/logging. It does not create a saved preset or disable app/sleep automation; a later app switch, sleep/wake or other authorized control action can change the active settings normally. No toast is shown for API calls.
 
-Mutation success contains the maxima read back and verified by the host. Use `get_current` to read effective minimums/governors afterward. A lost IPC reply can happen after a write: read current settings before retrying an ambiguous call.
+Mutation success contains the maxima read back and verified by the host, and the new `revision`. Use `get_current` to read effective minimums/governors afterward.
 
-Errors include `unknown_method`, `invalid_argument`, `unsupported_version`, `profile_not_found`, `unsupported`, `unavailable`, `apply_failed`, `superseded`, `persistence_failed`, `operation_failed`, and `response_too_large`. `persistence_failed` specifically means hardware was updated but the normal settings could not be saved. Validation errors make no tuning request; actual write failures use the host's existing rollback and verification behavior.
+### Conditional writes and retries
+
+`get_current.normal.revision` identifies the saved normal settings. Pass it as the `expected_revision` string extra to `apply_profile` or `set_values`; ClusterTune compares it under the same lock that serializes every apply, and fails with `conflict` (with the current `revision` in `data`) instead of writing if anything changed the saved settings in between. This makes a retry after a lost IPC reply safe: if the first call succeeded, the retry fails with `conflict` rather than applying twice. `set_values` is always conditional on the saved settings it was built from, even without the extra, so concurrent changes are never silently overwritten.
+
+Errors include `unknown_method`, `invalid_argument`, `unsupported_version`, `profile_not_found`, `unsupported`, `unavailable`, `conflict`, `apply_failed`, `superseded`, `persistence_failed`, `operation_failed`, and `response_too_large`. `persistence_failed` means hardware was updated but the normal settings could not be saved; `superseded` can also follow a hardware write when a newer manual request (from the UI or API) replaced it. Read `get_current` after either. Validation errors make no tuning request; actual write failures use the host's existing rollback and verification behavior. Work after a successful write (History, Quick Settings refresh) never turns that success into a failure.
+
+## App assignments
+
+App assignments make ClusterTune apply settings while an app is visible, exactly like the app-profile dialog: a saved profile, custom values, or an Auto Tune FPS target. Each package has at most one assignment; `set_app_assignment` replaces it, so repeating a call is safe.
+
+```json
+{"package": "com.example.game", "profile_id": "example-profile-id"}
+{"package": "com.example.game", "auto_tune": {"target_fps": 60}}
+{"package": "com.example.game", "custom": {
+  "cpu": [{"id": 4, "max_khz": 1800000, "min_khz": null, "governor": null}],
+  "gpu": {"max_hz": 550000000, "governor": null}
+}}
+```
+
+- Exactly one of `profile_id`, `custom` or `auto_tune` is required. The package must be installed and visible to ClusterTune (launcher apps); ClusterTune itself cannot be assigned. The label always comes from Android.
+- `auto_tune.target_fps` is 1–1000 and requires **Enable autotune settings (experimental)** in ClusterTune Settings; otherwise the call fails with `unsupported`. As in the UI, the runtime target never exceeds the app display's refresh rate.
+- While the app is visible, a CPU maximum that is `null` or omitted falls back to the saved normal maximum. Minimums and governors work like a saved profile's: any policy or GPU without one runs at Stock minimum and the Default governor during the app, even if the normal settings set one. Custom maxima must be in the policy's `max_khz` capabilities and also be a real firmware bin (the Stock alias is not a custom value; omit the policy instead). Custom values require `available: true`.
+- `list_app_assignments` returns each assignment as `package`, `label`, `type` (`profile`, `custom` or `auto_tune`), `profile`, `custom`, `auto_tune` and `active` (false for Auto Tune assignments while the setting is off).
+- Assignments only act while app detection is connected. `set_app_assignment` asks Android to start it if needed, but Android 12+ can refuse that while ClusterTune is in the background; the assignment is saved either way and takes effect once ClusterTune is opened or the device boots. Check `app_detection.connected`.
 
 ## ADB and a short on-device command
 
-Android's built-in command reaches the same provider; no broadcast, extra service or root shell is needed:
+Android's built-in `content` command reaches the same provider; no extra service or root shell is needed:
 
 ```sh
 adb shell content call --uri content://com.aure.clustertune.api --method get_api_info
@@ -147,6 +194,8 @@ adb shell content call --uri content://com.aure.clustertune.api --method list_pr
 adb shell content call --uri content://com.aure.clustertune.api --method get_capabilities
 adb shell content call --uri content://com.aure.clustertune.api --method get_current
 adb shell content call --uri content://com.aure.clustertune.api --method apply_profile --arg virtual_stock
+adb shell content call --uri content://com.aure.clustertune.api --method list_app_assignments
+adb shell content call --uri content://com.aure.clustertune.api --method clear_app_assignment --arg com.example.game
 ```
 
 Custom JSON needs quotes that reach the device shell intact. For example, clearing policy 0's minimum override:
@@ -155,7 +204,25 @@ Custom JSON needs quotes that reach the device shell intact. For example, cleari
 adb shell 'content call --uri content://com.aure.clustertune.api --method set_values --arg '\''{"cpu":[{"id":0,"min_khz":null}]}'\'''
 ```
 
-The optional repository helper makes commands shorter. Install it once on the device:
+A conditional write passes the revision from `get_current` as a string extra:
+
+```sh
+adb shell 'content call --uri content://com.aure.clustertune.api --method apply_profile --arg virtual_stock --extra expected_revision:s:0123456789abcdef'
+```
+
+### Firmware without `content`
+
+Some firmware omits the `content` command (for example AYN Odin 3, Android 15: `content: inaccessible or not found`). ClusterTune also accepts the same calls from ADB through `am broadcast`, which every device has:
+
+```sh
+adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method get_current
+adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method apply_profile --es arg virtual_stock --es expected_revision 0123456789abcdef
+adb shell 'am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method set_values --es arg '\''{"cpu":[{"id":0,"min_khz":null}]}'\'''
+```
+
+Pass the method as `--es method`, its argument as `--es arg`, and API extras as their own extras (`--es expected_revision …`, `--ei api_version 1`). The reply is the same reply as JSON, with `data` nested, printed as `Broadcast completed: result=-1, data="{…}"` (`result=1` on an API failure). The receiver requires senders to hold `android.permission.DUMP`, which the ADB shell, root and the system hold; an ordinary app can only obtain it through an explicit `pm grant` over ADB. Apps should use the provider and its runtime permission. Calls through either entry point are serialized together.
+
+The optional repository helper makes commands shorter and uses `content` when present, otherwise the broadcast entry point. Install it once on the device:
 
 ```sh
 adb push tools/clustertune /data/local/tmp/clustertune
@@ -165,9 +232,12 @@ adb shell /data/local/tmp/clustertune capabilities
 adb shell /data/local/tmp/clustertune current
 adb shell /data/local/tmp/clustertune profile virtual_stock
 adb shell '/data/local/tmp/clustertune set '\''{"cpu":[{"id":0,"min_khz":null}]}'\'''
+adb shell /data/local/tmp/clustertune assignments
+adb shell '/data/local/tmp/clustertune assign '\''{"package":"com.example.game","auto_tune":{"target_fps":60}}'\'''
+adb shell /data/local/tmp/clustertune unassign com.example.game
 ```
 
-Use `adb -s SERIAL` when several devices are attached. ADB's `content` utility prints a `Result: Bundle[…]`; inspect `ok`/`code`, because an API-level failure does not make the shell command's process exit nonzero.
+Use `adb -s SERIAL` when several devices are attached. ADB's `content` utility prints a `Result: Bundle[…]`, and `am broadcast` prints `Broadcast completed: …, data="…"`; inspect `ok`/`code`, because an API-level failure does not make either shell command's process exit nonzero.
 
 ## Implementation references
 
@@ -184,3 +254,37 @@ Use `adb -s SERIAL` when several devices are attached. ADB's `content` utility p
 - Real ADB shell calls (UID 2000) and the optional helper reached discovery, returned structured errors for malformed settings, and correctly reported unavailable privileged tuning for current settings/profile applies. [Captured results](research/external-api-2026-10-23/emulator-api-results.txt).
 
 No physical device was used. The emulator cannot verify actual privileged CPU/GPU changes: mutation validation uses a fake backend, while the existing host transaction tests verify frequency/governor application and rollback against an in-memory filesystem. Successful API-driven hardware changes through PServer/root, real governor availability, OEM boost interactions and automation handoffs still need testing on a supported device when it is available.
+
+## Validation (2026-11-28)
+
+Covers the saved-normal partial updates, explicit persistence result, conditional writes, unavailable reasons, status fields, change notifications and app assignments.
+
+- Full JVM suite: **639 passed**, including 34 `ExternalApiServiceTest` cases (saved-normal base after a cold process and during Auto Tune, Stock repair of invalid saved state, revisions/conflicts, extras, inherited-value `unsupported` errors, readback/revision responses, unavailable reasons, status fields, every assignment type and its validation), 6 `ExternalApiManualApplyTest` cases (`persistence_failed`, `superseded` before and after the write, lock-held revision precondition, `apply_failed`, best-effort History/tile work), 4 `ExternalApiShellTest` cases for the broadcast entry point, and real-shell governor-name write tests. Host governor tests now use a fake filesystem that enforces the real numeric-only `Write` rule. Android lint: **0 errors** (56 existing warnings).
+- API 36 emulator, `ClusterTuneApiProviderTest`: **6 passed**, none skipped. This includes the Bundle path for extras, unavailable reasons, all unsupported provider data paths, and a real `set_app_assignment`/`clear_app_assignment` round trip that delivered an `app_assignments` change notification.
+- Real ADB shell calls (UID 2000) and the updated helper returned `unavailable` with `reason: no_execution_method`, rejected `expected_revision` on a read method, accepted `--extra expected_revision:s:…` on `apply_profile`, and stored, listed and cleared an assignment.
+
+The emulator results above cannot verify hardware writes; see the Odin 3 results below.
+
+## Hardware validation (2026-11-28, AYN Odin 3)
+
+Android 15, PServer, two CPU policies (0 and 6), Adreno GPU. A release build signed with the production key was installed over ClusterTune 1.4.0 (data kept). Every call went through ADB (UID 2000) using the broadcast entry point, because this firmware has no `content` command. The full call/sysfs log is kept outside the repository.
+
+- Discovery, capabilities, profiles, `get_current` and assignments returned `available: true` and `execution_method: pserver`.
+- A stale `expected_revision` returned `conflict` with the current revision and left sysfs unchanged. The current revision applied Small Underclock (sysfs maxima 2745600/3072000 kHz). Retrying with the old revision returned `conflict`.
+- A partial `set_values` for policy 6 kept policy 0 at the saved 2745600 kHz. During an app override (live policy 0 at 1785600 kHz), a partial update for policy 6 still saved policy 0 as 2745600 kHz.
+- An explicit 960000 kHz minimum applied and was reported as `requested_min_khz`; `null` restored the lowest floor.
+- CPU governor `schedutil` applied, was reported live and in `normal`, and `null` restored `walt`. Before the `HostMutation.WriteName` fix, every governor change failed in the privileged host with `invalid numeric value`, in the UI as well as the API.
+- A GPU governor not advertised by the device was rejected with `invalid_argument` before any write. An Auto Tune assignment returned `unsupported` while the experimental setting was off.
+- A Settings → Large Underclock assignment applied 1785600/1958400 kHz when Settings took focus (`effective.source: app`) and restored the saved settings on Home without changing `normal.revision`. The assignment was then cleared.
+- Medium Underclock was restored with a conditional write; the saved revision returned to its original value (`7e5f24cdc5c80ef4`) and sysfs maxima/governors matched the starting state.
+
+### Follow-up run (same day): governors and Auto Tune
+
+- Governors: different governors on both policies in one call (`schedutil`/`conservative`), and governor + minimum + maximum together on policy 6, all applied and were reported in `requested_governor` and `normal`. After `am force-stop` of ClusterTune, the privileged host restored the owned governors and minimum, and a partial update that did not mention governors kept both governors and the minimum.
+- The first call after that restart returned `unavailable` with `reason: host_unavailable` and the host's startup error while the previous host was being replaced; the next call, about three seconds later, succeeded.
+- A custom assignment with a governor (`powersave`, 1785600 kHz on policy 0) applied while its app was focused and restored the saved governors and maxima after Home. As documented above, policies without their own minimum or governor ran at Stock minimum and the Default governor during the app.
+- Auto Tune: with the experimental setting enabled through ClusterTune's Settings screen, an Auto Tune assignment (target 30 FPS) for the letter test app rendering every frame stepped policy 0 from 2400000 to 556800 kHz (its floor), policy 6 from 2438400 to 1689600 kHz and the GPU from 1100 to 734 MHz while holding about 60 FPS, with each step reported through `status`/`reason`. While the app first rendered no fresh frames, Auto Tune held the ceilings and reported `waiting_for_frames`/`frame_data_stale`.
+- A partial `set_values` during that session stopped Auto Tune and saved policy 0 as 2400000 kHz and the GPU as 1100 MHz, not Auto Tune's temporary 556800 kHz and 734 MHz; the governors and minimum were kept. Auto Tune stayed paused for that app.
+- Afterwards the assignment was removed, the Auto Tune setting turned back off, the test app uninstalled, and Medium Underclock restored to the original revision.
+
+Not covered: root execution and three-policy devices.

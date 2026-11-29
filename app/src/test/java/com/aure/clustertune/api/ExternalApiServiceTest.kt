@@ -1,7 +1,9 @@
 package com.aure.clustertune.api
 
 import com.aure.clustertune.autotune.AdaptiveTuneRuntimeState
+import com.aure.clustertune.data.StoredNormalSettings
 import com.aure.clustertune.model.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -20,94 +22,286 @@ class ExternalApiServiceTest {
         gpuMaxFrequencyHz = 600, controls = ProfileControls(mapOf(0 to 600), mapOf(0 to "performance"), "performance"))
     private val stock = ProfileStateResolver.buildStockProfile(listOf(cpu0, cpu4), gpu)!!
     private val initial = TunerState(isLoading = false, isPrivilegedHostAvailable = true,
+        privilegedExecutionMethodId = "pserver-stdout",
         policies = listOf(cpu0, cpu4), gpuPolicy = gpu, actualValues = mapOf(0 to 900, 4 to 900),
         actualGpuMaxFrequencyHz = 600, actualControls = ProfileControls(mapOf(0 to 600, 4 to 300),
             mapOf(0 to "performance", 4 to "walt"), "performance"), appliedControls = range.controls,
         displayProfiles = listOf(range, stock), activeDisplayProfileId = "range", activeDisplayProfileName = "Example range")
+    private val rangeNormal = StoredNormalSettings(range.maxFrequencies, 600, range.controls, "range")
+    private val manualNormal = StoredNormalSettings(mapOf(0 to 600, 4 to 900), 900,
+        ProfileControls(mapOf(4 to 300), mapOf(4 to "performance"), "simple_ondemand"), ProfileStateResolver.MANUAL_PROFILE_ID)
 
-    private class Backend(var state: TunerState) : ExternalApiBackend {
+    private class Backend(
+        var state: TunerState,
+        var context: ExternalApiContext = ExternalApiContext(StoredNormalSettings(), null, true, true, null),
+    ) : ExternalApiBackend {
         var reads = 0
-        val applied = mutableListOf<ExternalApiTarget>()
+        val applied = mutableListOf<Pair<ExternalApiTarget, String?>>()
         var failure: Exception? = null
-        override suspend fun readState(): TunerState { reads++; return state }
-        override suspend fun apply(state: TunerState, target: ExternalApiTarget): ExternalApiApplied {
+        var readFailure: Exception? = null
+        var readback: ExternalApiApplied? = null
+        val labels = mutableMapOf("com.example.game" to "Example Game", "com.example.other" to "Other")
+        val saved = mutableListOf<AppProfileAssignment>()
+        var saveResult = true
+        var deleteResult = true
+        val deleted = mutableListOf<String>()
+        var detectionRequests = 0
+        val lastTarget get() = applied.last().first
+
+        override val ownPackageName = "com.aure.clustertune"
+        override suspend fun readState(): TunerState { readFailure?.let { throw it }; reads++; return state }
+        override suspend fun readContext() = context
+        override suspend fun apply(state: TunerState, target: ExternalApiTarget, expectedRevision: String?): ExternalApiApplied {
             failure?.let { throw it }
-            applied += target
-            return ExternalApiApplied(target.maximums, target.gpuMaximum)
+            applied += target to expectedRevision
+            return readback ?: ExternalApiApplied(target.maximums, target.gpuMaximum, "0123456789abcdef")
         }
+        override fun appLabel(packageName: String) = labels[packageName]
+        override suspend fun saveAssignment(assignment: AppProfileAssignment): Boolean { saved += assignment; return saveResult }
+        override suspend fun deleteAssignment(packageName: String): Boolean { deleted += packageName; return deleteResult }
+        override fun requestAppDetection() { detectionRequests++ }
     }
 
-    @Test fun `partial CPU update preserves other maxima GPU and requested controls`() = runTest {
-        val backend = Backend(initial)
-        val response = ExternalApiService(backend).execute("set_values", """{"cpu":[{"id":4,"max_khz":600}]}""")
+    private fun backend(state: TunerState = initial, normal: StoredNormalSettings = rangeNormal, autoTuneEnabled: Boolean = true) =
+        Backend(state, ExternalApiContext(normal, null, autoTuneEnabled, true, null))
+
+    private fun JsonObject.obj(key: String) = getValue(key).jsonObject
+    private fun JsonObject.arr(key: String) = getValue(key).jsonArray
+    private fun JsonObject.int(key: String) = getValue(key).jsonPrimitive.int
+    private fun JsonObject.str(key: String) = getValue(key).jsonPrimitive.content
+    private fun JsonArray.ints() = map { it.jsonPrimitive.int }
+
+    @Test fun `partial update starts from saved normal settings, not live Auto Tune ceilings or process controls`() = runTest {
+        // Cold process: no known applied controls; Auto Tune is holding temporary lower ceilings.
+        val backend = backend(initial.copy(appliedControls = ProfileControls(), actualValues = mapOf(0 to 300, 4 to 300),
+            actualGpuMaxFrequencyHz = 300, autoTuneRuntime = AdaptiveTuneRuntimeState(active = true, targetFps = 60)))
+        val response = ExternalApiService(backend).execute("set_values", """{"cpu":[{"id":4,"max_khz":900}]}""")
         assertTrue(response.message, response.ok)
-        val target = backend.applied.single()
-        assertEquals(mapOf(0 to 900, 4 to 600), target.maximums)
+        val target = backend.lastTarget
+        assertEquals(mapOf(0 to 900, 4 to 900), target.maximums)
         assertEquals(600, target.gpuMaximum)
         assertEquals(range.controls, target.controls)
         assertNull(target.profileId)
     }
 
+    @Test fun `partial update of a manual normal state keeps its other values and controls`() = runTest {
+        val backend = backend(normal = manualNormal)
+        assertTrue(ExternalApiService(backend).execute("set_values", """{"gpu":{"max_hz":300}}""").ok)
+        assertEquals(manualNormal.values, backend.lastTarget.maximums)
+        assertEquals(300, backend.lastTarget.gpuMaximum)
+        assertEquals(manualNormal.controls, backend.lastTarget.controls)
+    }
+
+    @Test fun `missing saved normal settings fall back to the Stock baseline`() = runTest {
+        val backend = backend(normal = StoredNormalSettings())
+        assertTrue(ExternalApiService(backend).execute("set_values", """{"cpu":[{"id":0,"governor":"performance"}]}""").ok)
+        assertEquals(mapOf(0 to 1200, 4 to 1200), backend.lastTarget.maximums)
+        assertEquals(1200, backend.lastTarget.gpuMaximum)
+        assertEquals(ProfileControls(cpuGovernors = mapOf(0 to "performance")), backend.lastTarget.controls)
+    }
+
+    @Test fun `partial updates are conditional on the saved revision they were built from`() = runTest {
+        val backend = backend()
+        val service = ExternalApiService(backend)
+        assertTrue(service.execute("set_values", """{"cpu":[{"id":4,"max_khz":900}]}""").ok)
+        assertEquals(normalRevision(rangeNormal), backend.applied.last().second)
+        assertTrue(service.execute("apply_profile", "range").ok)
+        assertNull("profile applies are unconditional unless the caller asks", backend.applied.last().second)
+    }
+
+    @Test fun `expected_revision rejects stale saved settings and is passed through when current`() = runTest {
+        val backend = backend()
+        val service = ExternalApiService(backend)
+        val stale = service.execute("set_values", """{"cpu":[{"id":4,"max_khz":900}]}""",
+            mapOf("expected_revision" to "0000000000000000"))
+        assertEquals("conflict", stale.code)
+        assertEquals(normalRevision(rangeNormal), stale.data.str("revision"))
+        assertTrue(backend.applied.isEmpty())
+
+        val current = normalRevision(rangeNormal)
+        assertTrue(service.execute("set_values", """{"cpu":[{"id":4,"max_khz":900}]}""", mapOf("expected_revision" to current)).ok)
+        assertTrue(service.execute("apply_profile", "range", mapOf("expected_revision" to current)).ok)
+        assertEquals(listOf(current, current), backend.applied.map { it.second })
+    }
+
+    @Test fun `extras are validated before any host access`() = runTest {
+        val cases = listOf(
+            Triple("get_api_info", mapOf<String, Any?>("api_version" to 2), "unsupported_version"),
+            Triple("get_api_info", mapOf<String, Any?>("api_version" to "1"), "unsupported_version"),
+            Triple("get_api_info", mapOf<String, Any?>("caller_uid" to "0"), "invalid_argument"),
+            Triple("get_current", mapOf<String, Any?>("expected_revision" to normalRevision(rangeNormal)), "invalid_argument"),
+            Triple("apply_profile", mapOf<String, Any?>("expected_revision" to "not-a-revision"), "invalid_argument"),
+            Triple("apply_profile", mapOf<String, Any?>("expected_revision" to 12), "invalid_argument"),
+        )
+        cases.forEach { (method, extras, code) ->
+            val backend = backend()
+            val response = ExternalApiService(backend).execute(method, if (method == "apply_profile") "range" else null, extras)
+            assertEquals("$method $extras", code, response.code)
+            assertEquals(0, backend.reads)
+        }
+        assertTrue(ExternalApiService(backend()).execute("get_api_info", null, mapOf("api_version" to 1)).ok)
+    }
+
     @Test fun `Stock maximum preserves explicit lowest floor and only null clears it`() = runTest {
-        val backend = Backend(initial)
+        val backend = backend()
         val service = ExternalApiService(backend)
         assertTrue(service.execute("set_values", """{"cpu":[{"id":0,"max_khz":null,"min_khz":300}]}""").ok)
-        assertEquals(1200, backend.applied.last().maximums[0])
-        assertEquals(300, backend.applied.last().controls.minFrequencies[0])
+        assertEquals(1200, backend.lastTarget.maximums[0])
+        assertEquals(300, backend.lastTarget.controls.minFrequencies[0])
         assertTrue(service.execute("set_values", """{"cpu":[{"id":0,"min_khz":null,"governor":null}],"gpu":{"governor":null}}""").ok)
-        assertFalse(backend.applied.last().controls.minFrequencies.containsKey(0))
-        assertFalse(backend.applied.last().controls.cpuGovernors.containsKey(0))
-        assertNull(backend.applied.last().controls.gpuGovernor)
+        assertFalse(backend.lastTarget.controls.minFrequencies.containsKey(0))
+        assertFalse(backend.lastTarget.controls.cpuGovernors.containsKey(0))
+        assertNull(backend.lastTarget.controls.gpuGovernor)
+    }
+
+    @Test fun `minimum equal to maximum is accepted`() = runTest {
+        val backend = backend()
+        assertTrue(ExternalApiService(backend).execute("set_values", """{"cpu":[{"id":4,"min_khz":600,"max_khz":600}]}""").ok)
+        assertEquals(600, backend.lastTarget.controls.minFrequencies[4])
     }
 
     @Test fun `hidden observed Stock ceiling is advertised and accepted for arbitrary and named requests`() = runTest {
-        val backend = Backend(initial)
+        val backend = backend()
         val service = ExternalApiService(backend)
-        val caps = service.execute("get_capabilities", null).data["cpu"]!!.jsonArray.first().jsonObject
-        assertEquals(listOf(300, 600, 900, 1200), caps["max_khz"]!!.jsonArray.map { it.jsonPrimitive.int })
+        val caps = service.execute("get_capabilities", null).data.arr("cpu").first().jsonObject
+        assertEquals(listOf(300, 600, 900, 1200), caps.arr("max_khz").ints())
         assertTrue(service.execute("set_values", """{"cpu":[{"id":0,"max_khz":1200}]}""").ok)
         assertTrue(service.execute("apply_profile", ProfileStateResolver.STOCK_PROFILE_ID).ok)
-        assertEquals(mapOf(0 to 1200, 4 to 1200), backend.applied.last().maximums)
-        assertTrue(backend.applied.last().isStock)
+        assertEquals(mapOf(0 to 1200, 4 to 1200), backend.lastTarget.maximums)
+        assertTrue(backend.lastTarget.isStock)
+    }
+
+    @Test fun `GPU Stock alias and null maximum select the observed ceiling`() = runTest {
+        val backend = backend()
+        val service = ExternalApiService(backend)
+        assertEquals(listOf(300, 600, 900, 1200), service.execute("get_capabilities", null).data.obj("gpu").arr("max_hz").ints())
+        assertTrue(service.execute("set_values", """{"gpu":{"max_hz":1200}}""").ok)
+        assertEquals(1200, backend.lastTarget.gpuMaximum)
+        assertTrue(service.execute("set_values", """{"gpu":{"max_hz":null}}""").ok)
+        assertEquals(1200, backend.lastTarget.gpuMaximum)
     }
 
     @Test fun `a hidden boost minimum outside advertised choices is rejected before applying`() = runTest {
-        val backend = Backend(initial.copy(policies = listOf(cpu0.copy(minimumCandidates = listOf(300, 1200)), cpu4)))
+        val backend = backend(initial.copy(policies = listOf(cpu0.copy(minimumCandidates = listOf(300, 1200)), cpu4)))
         val service = ExternalApiService(backend)
-        val cpu = service.execute("get_capabilities", null).data["cpu"]!!.jsonArray.first().jsonObject
-        assertEquals(listOf(300, 600, 900), cpu["min_khz"]!!.jsonArray.map { it.jsonPrimitive.int })
+        val cpu = service.execute("get_capabilities", null).data.arr("cpu").first().jsonObject
+        assertEquals(listOf(300, 600, 900), cpu.arr("min_khz").ints())
         val response = service.execute("set_values", """{"cpu":[{"id":0,"min_khz":1200,"max_khz":null}]}""")
         assertEquals("invalid_argument", response.code)
         assertTrue(backend.applied.isEmpty())
     }
 
-    @Test fun `profiles preserve ranges governor settings and stable IDs`() = runTest {
-        val backend = Backend(initial)
+    @Test fun `governors listed without a writable governor path are hidden and rejected`() = runTest {
+        val backend = backend(initial.copy(policies = listOf(cpu0.copy(governorPath = null), cpu4)),
+            normal = StoredNormalSettings(mapOf(0 to 900, 4 to 900), 600, ProfileControls(), ProfileStateResolver.MANUAL_PROFILE_ID))
         val service = ExternalApiService(backend)
-        val profiles = service.execute("list_profiles", null).data["profiles"]!!.jsonArray
-        assertEquals("range", profiles.first().jsonObject["id"]!!.jsonPrimitive.content)
-        assertEquals(600, profiles.first().jsonObject["cpu"]!!.jsonArray.first().jsonObject["min_khz"]!!.jsonPrimitive.int)
+        assertEquals(JsonArray(emptyList()), service.execute("get_capabilities", null).data.arr("cpu").first().jsonObject["governors"])
+        assertEquals("invalid_argument", service.execute("set_values", """{"cpu":[{"id":0,"governor":"walt"}]}""").code)
+        assertTrue(backend.applied.isEmpty())
+    }
+
+    @Test fun `invalid saved normal values and an unset GPU resolve like the normal-baseline repair`() = runTest {
+        // 700 kHz is no longer a supported bin, so the saved envelope is invalid and repairs to Stock.
+        val backend = backend(normal = manualNormal.copy(values = mapOf(0 to 700, 4 to 900), gpuMaximum = null))
+        assertTrue(ExternalApiService(backend).execute("set_values", """{"cpu":[{"id":4,"max_khz":600}]}""").ok)
+        assertEquals(mapOf(0 to 1200, 4 to 600), backend.lastTarget.maximums)
+        assertEquals(1200, backend.lastTarget.gpuMaximum)
+
+        val unsetGpu = backend(normal = manualNormal.copy(gpuMaximum = null))
+        assertTrue(ExternalApiService(unsetGpu).execute("set_values", """{"cpu":[{"id":4,"max_khz":600}]}""").ok)
+        assertEquals(1200, unsetGpu.lastTarget.gpuMaximum)
+    }
+
+    @Test fun `saved profiles with unsupported or incomplete values are unsupported, not caller errors`() = runTest {
+        val partial = range.copy(id = "partial", maxFrequencies = mapOf(0 to 900))
+        val stale = range.copy(id = "stale", maxFrequencies = mapOf(0 to 700, 4 to 600))
+        val staleGpu = range.copy(id = "stale-gpu", gpuMaxFrequencyHz = 700)
+        val badControls = range.copy(id = "bad-controls", controls = ProfileControls(cpuGovernors = mapOf(0 to "powersave")))
+        val backend = backend(initial.copy(displayProfiles = listOf(partial, stale, staleGpu, badControls, stock)))
+        listOf("partial", "stale", "stale-gpu", "bad-controls").forEach { id ->
+            assertEquals(id, "unsupported", ExternalApiService(backend).execute("apply_profile", id).code)
+        }
+        assertTrue(backend.applied.isEmpty())
+    }
+
+    @Test fun `profiles preserve order ranges governor settings sources and stable IDs`() = runTest {
+        val backend = backend()
+        val service = ExternalApiService(backend)
+        val data = service.execute("list_profiles", null).data
+        assertTrue(data.getValue("available").jsonPrimitive.boolean)
+        assertEquals(JsonNull, data["unavailable_reason"])
+        val profiles = data.arr("profiles").map { it.jsonObject }
+        assertEquals(listOf("range", ProfileStateResolver.STOCK_PROFILE_ID), profiles.map { it.str("id") })
+        assertEquals(listOf("user", "virtual"), profiles.map { it.str("source") })
+        assertEquals(600, profiles.first().arr("cpu").first().jsonObject.int("min_khz"))
         assertTrue(service.execute("apply_profile", "range").ok)
-        assertEquals(range.controls, backend.applied.single().controls)
-        assertEquals(range.maxFrequencies, backend.applied.single().maximums)
+        assertEquals(range.controls, backend.lastTarget.controls)
+        assertEquals(range.maxFrequencies, backend.lastTarget.maximums)
         assertEquals("profile_not_found", service.execute("apply_profile", "missing").code)
         assertEquals(1, backend.applied.size)
     }
 
+    @Test fun `mutation responses report host readback and the new revision, not the request`() = runTest {
+        val backend = backend().apply { readback = ExternalApiApplied(mapOf(0 to 600, 4 to 300), 300, "fedcba9876543210") }
+        val service = ExternalApiService(backend)
+        val applied = service.execute("apply_profile", "range").data
+        assertTrue(applied.getValue("applied").jsonPrimitive.boolean)
+        assertEquals("range", applied.obj("profile").str("id"))
+        assertEquals("Example range", applied.obj("profile").str("name"))
+        assertEquals(listOf(600, 300), applied.arr("cpu").map { it.jsonObject.int("max_khz") })
+        assertEquals(300, applied.obj("gpu").int("max_hz"))
+        assertEquals("fedcba9876543210", applied.str("revision"))
+        assertEquals(JsonNull, service.execute("set_values", """{"cpu":[{"id":4,"max_khz":900}]}""").data["profile"])
+    }
+
     @Test fun `current values distinguish effective floors and governors from requested overrides`() = runTest {
-        val backend = Backend(initial.copy(actualControls = initial.actualControls.copy(minFrequencies = mapOf(0 to 900, 4 to 300))))
+        val backend = backend(initial.copy(actualControls = initial.actualControls.copy(minFrequencies = mapOf(0 to 900, 4 to 300))))
         val data = ExternalApiService(backend).execute("get_current", null).data
-        val cpu = data["cpu"]!!.jsonArray.first().jsonObject
-        assertEquals(900, cpu["min_khz"]!!.jsonPrimitive.int)
-        assertEquals(600, cpu["requested_min_khz"]!!.jsonPrimitive.int)
-        assertEquals("performance", cpu["requested_governor"]!!.jsonPrimitive.content)
-        assertEquals("range", data["profile"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+        val cpu = data.arr("cpu").first().jsonObject
+        assertEquals(900, cpu.int("min_khz"))
+        assertEquals(600, cpu.int("requested_min_khz"))
+        assertEquals("performance", cpu.str("requested_governor"))
+        assertEquals("range", data.obj("profile").str("id"))
+        assertEquals("pserver", data.str("execution_method"))
         backend.state = initial.copy(activeDisplayProfileId = ProfileStateResolver.MANUAL_PROFILE_ID)
         assertEquals(JsonNull, ExternalApiService(backend).execute("get_current", null).data["profile"])
-        backend.state = initial.copy(autoTuneRuntime = AdaptiveTuneRuntimeState(active = true, targetFps = 60))
+        backend.state = initial.copy(autoTuneRuntime = AdaptiveTuneRuntimeState(active = true, packageName = "com.example.game", targetFps = 60,
+            status = com.aure.clustertune.autotune.AdaptiveTuneStatus.WAITING_FOR_FRAMES,
+            reason = com.aure.clustertune.autotune.AdaptiveTuneReason.FRAME_DATA_STALE, measuredFps = 59.5,
+            frameBackend = "surfaceflinger-latency", message = "No fresh frames"))
         val automatic = ExternalApiService(backend).execute("get_current", null).data
         assertEquals(JsonNull, automatic["profile"])
-        assertTrue(automatic["auto_tune"]!!.jsonObject["active"]!!.jsonPrimitive.boolean)
+        assertTrue(automatic.obj("auto_tune").getValue("active").jsonPrimitive.boolean)
+        val autoTune = automatic.obj("auto_tune")
+        assertEquals("com.example.game", autoTune.str("package"))
+        assertEquals("waiting_for_frames", autoTune.str("status"))
+        assertEquals("frame_data_stale", autoTune.str("reason"))
+        assertEquals(59.5, autoTune.getValue("measured_fps").jsonPrimitive.double, 0.0)
+        assertEquals("surfaceflinger-latency", autoTune.str("frame_backend"))
+        assertEquals("No fresh frames", autoTune.str("message"))
+    }
+
+    @Test fun `current reports the saved normal settings, effective owner and automation status`() = runTest {
+        val backend = Backend(initial, ExternalApiContext(manualNormal,
+            EffectiveProfileState("app:com.example.game", "Example Game", EffectiveProfileSource.APP, listOf("com.example.game")),
+            autoTuneEnabled = false, appDetectionConnected = false, appDetectionError = "App detection did not respond"))
+        val data = ExternalApiService(backend).execute("get_current", null).data
+        val normal = data.obj("normal")
+        assertEquals(normalRevision(manualNormal), normal.str("revision"))
+        assertEquals(JsonNull, normal["profile"])
+        assertEquals(listOf(600, 900), normal.arr("cpu").map { it.jsonObject.int("max_khz") })
+        assertEquals(300, normal.arr("cpu")[1].jsonObject.int("min_khz"))
+        assertEquals("performance", normal.arr("cpu")[1].jsonObject.str("governor"))
+        assertEquals(900, normal.obj("gpu").int("max_hz"))
+        assertEquals("simple_ondemand", normal.obj("gpu").str("governor"))
+        val effective = data.obj("effective")
+        assertEquals("app", effective.str("source"))
+        assertEquals(listOf("com.example.game"), effective.arr("packages").map { it.jsonPrimitive.content })
+        assertFalse(data.obj("auto_tune").getValue("enabled").jsonPrimitive.boolean)
+        assertFalse(data.obj("app_detection").getValue("connected").jsonPrimitive.boolean)
+        assertEquals("App detection did not respond", data.obj("app_detection").str("error"))
+        backend.context = backend.context.copy(storedNormal = rangeNormal)
+        assertEquals("range", ExternalApiService(backend).execute("get_current", null).data.obj("normal").obj("profile").str("id"))
     }
 
     @Test fun `invalid settings never invoke the mutating backend`() = runTest {
@@ -122,9 +316,10 @@ class ExternalApiServiceTest {
             """{"cpu":[{"id":0,"max_khz":-1}]}""",
             """{"cpu":[{"id":0,"max_khz":2147483648}]}""",
             """{"cpu":[{"id":0,"max_khz":"600"}]}""",
+            """{"cpu":[{"id":0,"max_khz":600.0}]}""",
         )
         invalid.forEach { request ->
-            val backend = Backend(initial)
+            val backend = backend()
             val response = ExternalApiService(backend).execute("set_values", request)
             assertEquals(request, "invalid_argument", response.code)
             assertTrue(request, backend.applied.isEmpty())
@@ -137,7 +332,7 @@ class ExternalApiServiceTest {
             """{"cpu":[{"id":0,"bogus":300}]}""", """{"gpu":{"min_hz":300}}""",
             """{"max_khz":900}""", """{"cpu":[{"id":0,"governor":"performance; reboot"}]}""")
         malformed.forEach { request ->
-            val backend = Backend(initial)
+            val backend = backend()
             val response = ExternalApiService(backend).execute("set_values", request)
             assertEquals(request, "invalid_argument", response.code)
             assertEquals(request, 0, backend.reads)
@@ -145,44 +340,207 @@ class ExternalApiServiceTest {
         }
     }
 
-    @Test fun `discovery is read only and missing hardware returns a clear failure`() = runTest {
-        val backend = Backend(initial.copy(isPrivilegedHostAvailable = false))
-        val service = ExternalApiService(backend)
+    @Test fun `unavailable responses explain why and discovery stays read only`() = runTest {
+        val noMethod = backend(initial.copy(isPrivilegedHostAvailable = false, privilegedExecutionMethodId = null))
+        val service = ExternalApiService(noMethod)
         assertTrue(service.execute("get_api_info", null).ok)
-        assertEquals(0, backend.reads)
-        assertTrue(service.execute("list_profiles", null).ok)
-        assertFalse(service.execute("get_capabilities", null).data["available"]!!.jsonPrimitive.boolean)
-        assertEquals("unavailable", service.execute("get_current", null).code)
+        assertEquals(0, noMethod.reads)
+        val profiles = service.execute("list_profiles", null).data
+        assertFalse(profiles.getValue("available").jsonPrimitive.boolean)
+        assertEquals("no_execution_method", profiles.str("unavailable_reason"))
+        assertEquals("no_execution_method", service.execute("get_capabilities", null).data.str("unavailable_reason"))
+        val current = service.execute("get_current", null)
+        assertEquals("unavailable", current.code)
+        assertEquals("no_execution_method", current.data.str("reason"))
         assertEquals("unavailable", service.execute("apply_profile", "range").code)
-        assertTrue(backend.applied.isEmpty())
+        assertTrue(noMethod.applied.isEmpty())
+
+        val hostDown = ExternalApiService(backend(initial.copy(isPrivilegedHostAvailable = false,
+            privilegedExecutionMethodId = "root-shell", privilegedHostError = "su denied")))
+        val down = hostDown.execute("set_values", """{"cpu":[{"id":0,"max_khz":600}]}""")
+        assertEquals("host_unavailable", down.data.str("reason"))
+        assertEquals("root", down.data.str("execution_method"))
+        assertEquals("su denied", down.data.str("host_error"))
+
+        val noPolicies = ExternalApiService(backend(initial.copy(policies = emptyList())))
+        assertEquals("no_cpu_policies", noPolicies.execute("get_current", null).data.str("reason"))
     }
 
     @Test fun `GPU requests are rejected when GPU support is absent`() = runTest {
-        val backend = Backend(initial.copy(gpuPolicy = null, actualGpuMaxFrequencyHz = null,
-            appliedControls = ProfileControls(), actualControls = ProfileControls()))
+        val backend = backend(initial.copy(gpuPolicy = null, actualGpuMaxFrequencyHz = null,
+            appliedControls = ProfileControls(), actualControls = ProfileControls()),
+            normal = StoredNormalSettings(mapOf(0 to 900, 4 to 900), null, ProfileControls(), ProfileStateResolver.MANUAL_PROFILE_ID))
         val service = ExternalApiService(backend)
         assertEquals(JsonNull, service.execute("get_capabilities", null).data["gpu"])
         assertEquals("unsupported", service.execute("set_values", """{"gpu":{"max_hz":300}}""").code)
         assertTrue(service.execute("set_values", """{"cpu":[{"id":0,"max_khz":600}]}""").ok)
-        assertNull(backend.applied.single().gpuMaximum)
+        assertNull(backend.lastTarget.gpuMaximum)
     }
 
     @Test fun `unknown method unexpected arguments and oversize requests do not touch the host`() = runTest {
-        val backend = Backend(initial)
+        val backend = backend()
         val service = ExternalApiService(backend)
         assertEquals("unknown_method", service.execute("reboot", null).code)
         assertEquals("invalid_argument", service.execute("get_current", "unexpected").code)
+        assertEquals("invalid_argument", service.execute("list_app_assignments", "unexpected").code)
         assertEquals("invalid_argument", service.execute("apply_profile", "").code)
         assertEquals("invalid_argument", service.execute("set_values", " ".repeat(32_769)).code)
         assertEquals(0, backend.reads)
     }
 
+    @Test fun `oversize read responses fail explicitly`() = runTest {
+        val many = (0 until 600).map { index -> range.copy(id = "p$index", name = "x".repeat(400)) }
+        val response = ExternalApiService(backend(initial.copy(displayProfiles = many))).execute("list_profiles", null)
+        assertEquals("response_too_large", response.code)
+    }
+
     @Test fun `backend failures are reported instead of successful applies`() = runTest {
-        val backend = Backend(initial).apply { failure = ExternalApiFailure("apply_failed", "Readback did not match") }
+        val backend = backend().apply { failure = ExternalApiFailure("apply_failed", "Readback did not match") }
         val response = ExternalApiService(backend).execute("apply_profile", "range")
         assertFalse(response.ok)
         assertEquals("apply_failed", response.code)
         assertEquals("Readback did not match", response.message)
+    }
+
+    @Test fun `unexpected exceptions become operation_failed and cancellation propagates`() = runTest {
+        val backend = backend().apply { readFailure = IllegalStateException("DataStore unavailable") }
+        val response = ExternalApiService(backend).execute("list_profiles", null)
+        assertEquals("operation_failed", response.code)
+        assertEquals("DataStore unavailable", response.message)
+        backend.readFailure = CancellationException("caller went away")
+        try {
+            ExternalApiService(backend).execute("list_profiles", null)
+            fail("Cancellation was swallowed")
+        } catch (_: CancellationException) { }
+    }
+
+    @Test fun `profile assignment is stored with the installed label and starts app detection`() = runTest {
+        val backend = backend()
+        val response = ExternalApiService(backend).execute("set_app_assignment", """{"package":"com.example.game","profile_id":"range"}""")
+        assertTrue(response.message, response.ok)
+        assertEquals(AppProfileAssignment("com.example.game", "Example Game", profileId = "range"), backend.saved.single())
+        assertEquals(1, backend.detectionRequests)
+        val assignment = response.data.obj("assignment")
+        assertEquals("profile", assignment.str("type"))
+        assertEquals("Example range", assignment.obj("profile").str("name"))
+        assertTrue(response.data.obj("app_detection").getValue("connected").jsonPrimitive.boolean)
+    }
+
+    @Test fun `Auto Tune assignments require the experimental setting and a sane target`() = runTest {
+        val disabled = backend(autoTuneEnabled = false)
+        assertEquals("unsupported", ExternalApiService(disabled)
+            .execute("set_app_assignment", """{"package":"com.example.game","auto_tune":{"target_fps":60}}""").code)
+        assertTrue(disabled.saved.isEmpty())
+
+        val enabled = backend()
+        val service = ExternalApiService(enabled)
+        assertTrue(service.execute("set_app_assignment", """{"package":"com.example.game","auto_tune":{"target_fps":60}}""").ok)
+        assertEquals(60, enabled.saved.single().autoTuneTargetFps)
+        listOf(0, 1001).forEach { fps ->
+            assertEquals("invalid_argument", service.execute("set_app_assignment",
+                """{"package":"com.example.game","auto_tune":{"target_fps":$fps}}""").code)
+        }
+        assertEquals(1, enabled.saved.size)
+    }
+
+    @Test fun `custom assignments are validated exactly before storing`() = runTest {
+        val backend = backend()
+        val service = ExternalApiService(backend)
+        val ok = service.execute("set_app_assignment", """{"package":"com.example.game","custom":{
+            "cpu":[{"id":0,"max_khz":600,"min_khz":300,"governor":"performance"},{"id":4,"max_khz":null}],
+            "gpu":{"max_hz":600,"governor":null}}}""")
+        assertTrue(ok.message, ok.ok)
+        val saved = backend.saved.single()
+        assertEquals(mapOf(0 to 600), saved.customMaxFrequencies)
+        assertEquals(600, saved.customGpuMaxFrequencyHz)
+        assertEquals(ProfileControls(mapOf(0 to 300), mapOf(0 to "performance")), saved.customControls)
+        assertEquals("custom", ok.data.obj("assignment").str("type"))
+
+        val invalid = listOf(
+            """{"package":"com.example.game","custom":{"cpu":[{"id":0,"max_khz":1200}]}}""", // Stock alias is not a custom value
+            """{"package":"com.example.game","custom":{"cpu":[{"id":0,"max_khz":700}]}}""",
+            """{"package":"com.example.game","custom":{"cpu":[{"id":0,"governor":"powersave"}]}}""",
+            """{"package":"com.example.game","custom":{"cpu":[{"id":0,"min_khz":900,"max_khz":600}]}}""",
+            """{"package":"com.example.game","custom":{"cpu":[{"id":0,"max_khz":null}]}}""",
+            """{"package":"com.example.game","custom":{"gpu":{"max_hz":700}}}""",
+        )
+        invalid.forEach { request -> assertEquals(request, "invalid_argument", service.execute("set_app_assignment", request).code) }
+        assertEquals(1, backend.saved.size)
+
+        val offline = backend(initial.copy(isPrivilegedHostAvailable = false))
+        assertEquals("unavailable", ExternalApiService(offline)
+            .execute("set_app_assignment", """{"package":"com.example.game","custom":{"cpu":[{"id":0,"max_khz":600}]}}""").code)
+    }
+
+    @Test fun `assignment requests reject bad packages, ambiguous targets and unknown profiles`() = runTest {
+        val cases = mapOf(
+            """{"package":"com.example.missing","profile_id":"range"}""" to "invalid_argument",
+            """{"package":"com.aure.clustertune","profile_id":"range"}""" to "invalid_argument",
+            """{"package":"not a package","profile_id":"range"}""" to "invalid_argument",
+            """{"package":"com.example.game"}""" to "invalid_argument",
+            """{"package":"com.example.game","profile_id":"range","auto_tune":{"target_fps":60}}""" to "invalid_argument",
+            """{"package":"com.example.game","profile_id":"range","label":"spoofed"}""" to "invalid_argument",
+            """{"package":"com.example.game","profile_id":"missing"}""" to "profile_not_found",
+            "[]" to "invalid_argument",
+        )
+        cases.forEach { (request, code) ->
+            val backend = backend()
+            assertEquals(request, code, ExternalApiService(backend).execute("set_app_assignment", request).code)
+            assertTrue(request, backend.saved.isEmpty())
+        }
+        val refused = backend().apply { saveResult = false }
+        assertEquals("operation_failed", ExternalApiService(refused)
+            .execute("set_app_assignment", """{"package":"com.example.game","profile_id":"range"}""").code)
+        assertEquals(0, refused.detectionRequests)
+    }
+
+    @Test fun `assignments list every type and mark Auto Tune inactive when the setting is off`() = runTest {
+        val assignments = listOf(
+            AppProfileAssignment("com.example.other", "Other", autoTuneTargetFps = 45),
+            AppProfileAssignment("com.example.game", "Example Game", profileId = "range"),
+            AppProfileAssignment("com.example.custom", "Custom", customMaxFrequencies = mapOf(4 to 600),
+                customControls = ProfileControls(gpuGovernor = "performance")),
+        )
+        val data = ExternalApiService(backend(initial.copy(appProfileAssignments = assignments), autoTuneEnabled = false))
+            .execute("list_app_assignments", null).data
+        assertFalse(data.getValue("auto_tune_enabled").jsonPrimitive.boolean)
+        val listed = data.arr("assignments").map { it.jsonObject }
+        assertEquals(listOf("com.example.custom", "com.example.game", "com.example.other"), listed.map { it.str("package") })
+        assertEquals(listOf("custom", "profile", "auto_tune"), listed.map { it.str("type") })
+        assertEquals(listOf(true, true, false), listed.map { it.getValue("active").jsonPrimitive.boolean })
+        assertEquals(600, listed[0].obj("custom").arr("cpu").single().jsonObject.int("max_khz"))
+        assertEquals("performance", listed[0].obj("custom").obj("gpu").str("governor"))
+        assertEquals(45, listed[2].obj("auto_tune").int("target_fps"))
+    }
+
+    @Test fun `clearing an assignment is idempotent and validates the package`() = runTest {
+        val backend = backend()
+        val service = ExternalApiService(backend)
+        assertTrue(service.execute("clear_app_assignment", "com.example.game").data.getValue("removed").jsonPrimitive.boolean)
+        backend.deleteResult = false
+        val again = service.execute("clear_app_assignment", "com.example.game")
+        assertTrue(again.ok)
+        assertFalse(again.data.getValue("removed").jsonPrimitive.boolean)
+        assertEquals("invalid_argument", service.execute("clear_app_assignment", null).code)
+        assertEquals("invalid_argument", service.execute("clear_app_assignment", "bad package").code)
+        assertEquals(listOf("com.example.game", "com.example.game"), backend.deleted)
+    }
+
+    @Test fun `revisions are stable across map order and change with every saved field`() {
+        val base = StoredNormalSettings(linkedMapOf(0 to 600, 4 to 900), 600,
+            ProfileControls(linkedMapOf(0 to 300, 4 to 600), linkedMapOf(0 to "walt"), "performance"), "range")
+        val reordered = base.copy(values = linkedMapOf(4 to 900, 0 to 600),
+            controls = base.controls.copy(minFrequencies = linkedMapOf(4 to 600, 0 to 300)))
+        assertEquals(normalRevision(base), normalRevision(reordered))
+        assertTrue(Regex("[0-9a-f]{16}").matches(normalRevision(base)))
+        listOf(
+            base.copy(values = mapOf(0 to 600, 4 to 600)),
+            base.copy(gpuMaximum = 900),
+            base.copy(controls = base.controls.copy(minFrequencies = mapOf(0 to 300))),
+            base.copy(controls = base.controls.copy(cpuGovernors = emptyMap())),
+            base.copy(controls = base.controls.copy(gpuGovernor = null)),
+            base.copy(profileId = ProfileStateResolver.MANUAL_PROFILE_ID),
+        ).forEach { changed -> assertNotEquals(changed.toString(), normalRevision(base), normalRevision(changed)) }
     }
 
     @Test fun `authorization trusts only actual own root shell UIDs or a granted permission`() {

@@ -1,15 +1,41 @@
 #!/system/bin/sh
-# Optional on-device shortcut for the versioned ContentProvider API. No root shell required.
+# Optional on-device shortcut for the versioned ClusterTune API. No root shell required.
+# Uses Android's `content` command, or ClusterTune's ADB-only broadcast receiver on firmware
+# that omits `content` (for example AYN Odin 3).
 set -eu
 
 usage() {
     cat <<'EOF'
-Usage: clustertune api | profiles | current | capabilities
-       clustertune profile PROFILE_ID
-       clustertune set 'JSON_OBJECT'
+Usage: clustertune api | profiles | current | capabilities | assignments
+       clustertune profile PROFILE_ID [EXPECTED_REVISION]
+       clustertune set 'JSON_OBJECT' [EXPECTED_REVISION]
+       clustertune assign 'JSON_OBJECT'
+       clustertune unassign PACKAGE
 
 Frequencies use kHz for CPU and Hz for GPU. Use capabilities to get valid values.
+EXPECTED_REVISION is current's normal.revision; the write fails with conflict if it changed.
 EOF
+}
+
+uri=content://com.aure.clustertune.api
+receiver=com.aure.clustertune/.api.ShellApiReceiver
+
+# call_api METHOD [ARG [EXPECTED_REVISION]]
+call_api() {
+    method=$1
+    shift
+    if command -v content >/dev/null 2>&1; then
+        case $# in
+            0) exec content call --uri "$uri" --method "$method" ;;
+            1) exec content call --uri "$uri" --method "$method" --arg "$1" ;;
+            *) exec content call --uri "$uri" --method "$method" --arg "$1" --extra "expected_revision:s:$2" ;;
+        esac
+    fi
+    case $# in
+        0) exec am broadcast -n "$receiver" --es method "$method" ;;
+        1) exec am broadcast -n "$receiver" --es method "$method" --es arg "$1" ;;
+        *) exec am broadcast -n "$receiver" --es method "$method" --es arg "$1" --es expected_revision "$2" ;;
+    esac
 }
 
 if [ "$#" -eq 0 ]; then usage; exit 2; fi
@@ -20,19 +46,24 @@ case "$action" in
     profiles) method=list_profiles ;;
     current) method=get_current ;;
     capabilities) method=get_capabilities ;;
+    assignments) method=list_app_assignments ;;
     profile) method=apply_profile ;;
     set) method=set_values ;;
+    assign) method=set_app_assignment ;;
+    unassign) method=clear_app_assignment ;;
     help|--help|-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
 
 case "$action" in
     profile|set)
+        if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then usage >&2; exit 2; fi
+        ;;
+    assign|unassign)
         if [ "$#" -ne 1 ]; then usage >&2; exit 2; fi
-        exec content call --uri content://com.aure.clustertune.api --method "$method" --arg "$1"
         ;;
     *)
         if [ "$#" -ne 0 ]; then usage >&2; exit 2; fi
-        exec content call --uri content://com.aure.clustertune.api --method "$method"
         ;;
 esac
+call_api "$method" "$@"
