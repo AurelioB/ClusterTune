@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.aure.clustertune.api.AutomationClientStore
 import com.aure.clustertune.autotune.AdaptiveTuneRuntime
 import com.aure.clustertune.data.InstalledAppRepository
 import com.aure.clustertune.data.PerformanceRepository
@@ -12,6 +13,8 @@ import com.aure.clustertune.model.AppColorSource
 import com.aure.clustertune.model.AppProfileAssignment
 import com.aure.clustertune.model.AppSettings
 import com.aure.clustertune.model.InstalledAppInfo
+import com.aure.clustertune.model.AutomationClientItem
+import com.aure.clustertune.model.HistoryEventType
 import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.PerformanceProfile
 import com.aure.clustertune.model.ProfileStateResolver
@@ -24,6 +27,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import java.util.concurrent.atomic.AtomicLong
@@ -33,6 +38,7 @@ class TunerViewModel(
     private val settingsStorage: SettingsStorage,
     private val privilegedExecutionResolver: PrivilegedExecutionResolver,
     private val installedAppRepository: InstalledAppRepository,
+    private val automationClientStore: AutomationClientStore,
 ) : ViewModel() {
 
     private val edits = MutableStateFlow<Map<Int, Int>>(emptyMap())
@@ -106,6 +112,29 @@ class TunerViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyList(),
     )
+
+    val automationClients: StateFlow<List<AutomationClientItem>> = automationClientStore.clients
+        .map { clients ->
+            clients.map { client ->
+                AutomationClientItem(
+                    packageName = client.packageName,
+                    label = client.label,
+                    icon = installedAppRepository.loadIcon(client.packageName),
+                    registeredAtMillis = client.registeredAtMillis,
+                    lastUsedAtMillis = client.lastUsedAtMillis,
+                )
+            }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun revokeAutomationClient(client: AutomationClientItem) {
+        viewModelScope.launch {
+            if (automationClientStore.revoke(client.packageName)) {
+                repository.historyLogger.record(HistoryEventType.SERVICE, "Automation access revoked", "${client.label} (${client.packageName})")
+            }
+        }
+    }
 
     val recentActiveApps: StateFlow<List<InstalledAppInfo>> = recentApps.stateIn(
         scope = viewModelScope,
@@ -551,6 +580,7 @@ class TunerViewModel(
             settingsStorage: SettingsStorage,
             privilegedExecutionResolver: PrivilegedExecutionResolver,
             installedAppRepository: InstalledAppRepository,
+            automationClientStore: AutomationClientStore,
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -560,6 +590,7 @@ class TunerViewModel(
                         settingsStorage,
                         privilegedExecutionResolver,
                         installedAppRepository,
+                        automationClientStore,
                     ) as T
                 }
             }

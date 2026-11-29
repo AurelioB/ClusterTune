@@ -43,6 +43,10 @@ class AppContainer(context: Context) : AutoCloseable {
         ProfileStorage(appContext)
     }
 
+    val automationClients: com.aure.clustertune.api.AutomationClientStore by lazy {
+        com.aure.clustertune.api.AutomationClientStore(appContext)
+    }
+
     /** Shared so mutating Auto Tune and the read-only HUD use one privileged-host lease. */
     val hostClient: ClusterTuneHostClient by lazy {
         ClusterTuneHostClient(appContext, privilegedExecutionResolver)

@@ -119,6 +119,27 @@
             android:exported="true"
             android:permission="android.permission.DUMP" />
 
+        <!-- Automation apps cannot hold CONTROL_PROFILES and Android does not identify a broadcast's
+             sender, so this receiver is open by design: REGISTER only asks the user, and CALL requires
+             a token that was delivered only to the package the user approved. -->
+        <receiver
+            android:name=".api.AutomationReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="com.aure.clustertune.action.REGISTER" />
+                <action android:name="com.aure.clustertune.action.CALL" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".api.AutomationAuthorizationActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ClusterTune.AuthorizationDialog" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

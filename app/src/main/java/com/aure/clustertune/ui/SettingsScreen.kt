@@ -69,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import com.aure.clustertune.R
 import com.aure.clustertune.model.AppColorSource
 import com.aure.clustertune.model.AppSettings
+import com.aure.clustertune.model.AutomationClientItem
 import com.aure.clustertune.model.MAX_EDGE_HANDLE_HEIGHT_DP
 import com.aure.clustertune.model.MAX_EDGE_HANDLE_OPACITY_PERCENT
 import com.aure.clustertune.model.MAX_EDGE_HANDLE_THICKNESS_DP
@@ -134,6 +135,8 @@ fun SettingsScreen(
     onPrivilegedExecutionMethodChange: (String?) -> Unit,
     onAutoDetectPrivilegedExecutionMethod: () -> Unit,
     onAutoTuneEnabledChange: (Boolean) -> Unit,
+    automationClients: List<AutomationClientItem>,
+    onRevokeAutomationClient: (AutomationClientItem) -> Unit,
 ) {
     var showResetConfirmation by remember { mutableStateOf(false) }
 
@@ -431,6 +434,41 @@ fun SettingsScreen(
                 }
                 TextButton(onClick = { showResetConfirmation = true }) {
                     Text(stringResource(R.string.settings_reset))
+                }
+            }
+        }
+
+        SectionCard(title = stringResource(R.string.settings_automation_apps), symbol = "key", density = density) {
+            Text(
+                text = stringResource(R.string.settings_automation_apps_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (automationClients.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_automation_apps_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            automationClients.forEach { client ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val lastUsed = client.lastUsedAtMillis?.let { millis ->
+                        stringResource(R.string.settings_automation_last_used, android.text.format.DateUtils.getRelativeTimeSpanString(millis).toString())
+                    } ?: stringResource(R.string.settings_automation_never_used)
+                    AppIcon(icon = client.icon, contentDescription = null, modifier = Modifier.size(40.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(client.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(client.packageName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(lastUsed, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { onRevokeAutomationClient(client) }) {
+                        Text(stringResource(R.string.settings_automation_revoke))
+                    }
                 }
             }
         }

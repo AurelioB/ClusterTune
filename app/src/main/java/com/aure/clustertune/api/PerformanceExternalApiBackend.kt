@@ -1,7 +1,6 @@
 package com.aure.clustertune.api
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.util.Log
 import com.aure.clustertune.AppContainer
 import com.aure.clustertune.apps.AppDetectionService
@@ -67,12 +66,7 @@ internal class PerformanceExternalApiBackend(
     override suspend fun apply(state: TunerState, target: ExternalApiTarget, expectedRevision: String?): ExternalApiApplied =
         manualApply.run(state, target, expectedRevision)
 
-    override fun appLabel(packageName: String): String? = try {
-        val packageManager = context.packageManager
-        packageManager.getApplicationInfo(packageName, 0).loadLabel(packageManager).toString().ifBlank { packageName }
-    } catch (_: PackageManager.NameNotFoundException) {
-        null
-    }
+    override fun appLabel(packageName: String): String? = appLabel(context, packageName)
 
     override suspend fun saveAssignment(assignment: AppProfileAssignment): Boolean =
         container.repository.saveAppProfileAssignment(assignment)

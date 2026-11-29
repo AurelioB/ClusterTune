@@ -109,4 +109,24 @@
     <string name="settings_experimental">Experimental</string>
     <string name="settings_enable_autotune">Enable autotune settings (experimental)</string>
     <string name="settings_enable_autotune_description">Show Auto Tune controls and the Performance HUD. Turning this off stops tuning and closes the HUD; saved assignments are kept.</string>
+    <string name="settings_automation_apps">Automation apps</string>
+    <string name="settings_automation_apps_description">Apps you allowed to control ClusterTune through automation broadcasts, such as Tasker or MacroDroid. They can read and change CPU and GPU limits, governors, profiles and per-app assignments.</string>
+    <string name="settings_automation_apps_empty">No apps have access. An automation app requests it by sending the com.aure.clustertune.action.REGISTER broadcast; ClusterTune then asks you.</string>
+    <string name="settings_automation_revoke">Revoke</string>
+    <string name="settings_automation_last_used">Last used %1$s</string>
+    <string name="settings_automation_never_used">Not used yet</string>
+    <string name="automation_request_title">Allow %1$s to control ClusterTune?</string>
+    <string name="automation_request_message">%1$s will be able to read and change CPU and GPU limits, governors, profiles and per-app assignments. Only allow this if you just set it up in %1$s.</string>
+    <string name="automation_allow">Allow</string>
+    <string name="automation_deny">Don\'t allow</string>
+    <string name="automation_granted_title">Access granted</string>
+    <string name="automation_granted_message">%1$s received its access token. If it asks you to paste it, copy it now; it is not shown again. You can revoke access in Settings.</string>
+    <string name="automation_copy_token">Copy token</string>
+    <string name="automation_token_copied">Token copied</string>
+    <string name="automation_done">Done</string>
+    <string name="automation_request_expired">This request expired. Register again from the automation app.</string>
+    <string name="automation_channel_name">Automation access requests</string>
+    <string name="automation_channel_description">Asks before an automation app gets control of ClusterTune.</string>
+    <string name="automation_notification_title">%1$s wants to control ClusterTune</string>
+    <string name="automation_notification_text">Tap to review the request.</string>
 </resources>

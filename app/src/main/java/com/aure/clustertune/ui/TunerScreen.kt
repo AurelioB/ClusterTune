@@ -2140,7 +2140,7 @@ private fun appListLetter(label: String): Char {
 }
 
 @Composable
-private fun AppIcon(
+internal fun AppIcon(
     icon: Drawable?,
     contentDescription: String?,
     modifier: Modifier = Modifier,

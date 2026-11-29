@@ -48,6 +48,10 @@ class InstalledAppRepository(
             .take(limit)
     }
 
+    /** The app's icon, or null when it is not installed or not visible to ClusterTune. */
+    fun loadIcon(packageName: String): android.graphics.drawable.Drawable? =
+        runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
+
     private fun android.content.pm.ApplicationInfo.toInstalledAppInfo(): InstalledAppInfo {
         return InstalledAppInfo(
             packageName = packageName,

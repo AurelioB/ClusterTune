@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
             settingsStorage = container.settingsStorage,
             privilegedExecutionResolver = container.privilegedExecutionResolver,
             installedAppRepository = container.installedAppRepository,
+            automationClientStore = container.automationClients,
         )
     }
     private val exportProfilesLauncher = registerForActivityResult(
@@ -161,6 +162,8 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             settings = settings,
                             onAutoTuneEnabledChange = viewModel::setAutoTuneEnabled,
+                            automationClients = viewModel.automationClients.collectAsStateWithLifecycle().value,
+                            onRevokeAutomationClient = viewModel::revokeAutomationClient,
                             onBack = { showSettings = false },
                             onColorSourceChange = viewModel::setColorSource,
                             onAccentColorChange = viewModel::setAccentColor,

@@ -12,4 +12,12 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowDisablePreview">true</item>
     </style>
+
+    <!-- Transparent host for the automation authorization dialog shown over the current app. -->
+    <style name="Theme.ClusterTune.AuthorizationDialog" parent="Theme.ClusterTune">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

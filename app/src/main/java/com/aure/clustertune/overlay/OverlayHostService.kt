@@ -278,6 +278,7 @@ class OverlayHostService : LifecycleService(), ViewModelStoreOwner, SavedStateRe
                 settingsStorage = container.settingsStorage,
                 privilegedExecutionResolver = container.privilegedExecutionResolver,
                 installedAppRepository = container.installedAppRepository,
+                automationClientStore = container.automationClients,
             ),
         )[TunerViewModel::class.java]
     }
