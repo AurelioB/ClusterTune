@@ -35,6 +35,14 @@ class HostProfileControlsTest {
             if (ignoreWrite != (path to value)) values[path] = value
             return true
         }
+        // Mirror RealHostFilesystem: numeric writes reject names, so governor writes must use WriteName.
+        override fun mutate(operations: List<HostMutation>): Boolean {
+            operations.forEach { operation ->
+                if (operation is HostMutation.Write) require(operation.value.matches(Regex("[0-9]+"))) { "non-numeric Write: $operation" }
+                if (operation is HostMutation.WriteName) require(governorNamePattern.matches(operation.value)) { "invalid WriteName: $operation" }
+            }
+            return super.mutate(operations)
+        }
     }
     private class Fixture {
         val fs = Files()

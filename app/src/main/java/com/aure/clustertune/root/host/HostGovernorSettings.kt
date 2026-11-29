@@ -156,7 +156,7 @@ class HostGovernorSettings internal constructor(
                 persist() // Write-ahead ownership before a command may run.
                 attempted += change
                 check(fs.mutate(listOf(HostMutation.Chmod(change.path, change.mode or 0x80),
-                    HostMutation.Write(change.path, change.target), HostMutation.Chmod(change.path, change.mode)))) {
+                    HostMutation.WriteName(change.path, change.target), HostMutation.Chmod(change.path, change.mode)))) {
                     "cannot set governor for ${change.id}: ${fs.lastMutationError()}"
                 }
                 check(fs.read(change.path)?.trim() == change.target && fs.mode(change.path) == change.mode) { "governor verification failed for ${change.id}" }
@@ -171,7 +171,7 @@ class HostGovernorSettings internal constructor(
                         "external governor change during rollback for ${change.id}"
                     }
                     check(fs.mutate(listOf(HostMutation.Chmod(change.path, change.mode or 0x80),
-                        HostMutation.Write(change.path, change.before), HostMutation.Chmod(change.path, change.mode)))) { "governor rollback failed for ${change.id}" }
+                        HostMutation.WriteName(change.path, change.before), HostMutation.Chmod(change.path, change.mode)))) { "governor rollback failed for ${change.id}" }
                     check(fs.read(change.path)?.trim() == change.before && fs.mode(change.path) == change.mode) { "governor rollback verification failed for ${change.id}" }
                 }
                 owned.clear(); owned.putAll(previous); persist()
@@ -193,7 +193,7 @@ class HostGovernorSettings internal constructor(
             val path = allowed[id] ?: error("governor disappeared for $id")
             if (fs.read(path)?.trim() == node.applied && fs.mode(path) in setOf(node.mode, node.mode or 0x80)) {
                 check(fs.mutate(listOf(HostMutation.Chmod(path, node.mode or 0x80),
-                    HostMutation.Write(path, node.original), HostMutation.Chmod(path, node.mode)))) { "governor recovery pending for $id" }
+                    HostMutation.WriteName(path, node.original), HostMutation.Chmod(path, node.mode)))) { "governor recovery pending for $id" }
                 check(fs.read(path)?.trim() == node.original && fs.mode(path) == node.mode) { "governor recovery verification failed for $id" }
             }
             owned.remove(id)
