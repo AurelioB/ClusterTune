@@ -9,7 +9,7 @@ import org.junit.Test
 
 class PluginProtocolTest {
     @Test fun `saved actions round-trip and ask Tasker to replace variables in the argument`() {
-        val action = PluginAction(Method.APPLY_PROFILE, "%profile", "net.dinglisch.android.taskerm", "key")
+        val action = PluginAction(Method.PROFILE_APPLY, "%profile", "net.dinglisch.android.taskerm", "key")
         val values = action.toBundleValues()
         assertEquals(PluginAction.KEY_ARG, values[TaskerExtensions.VARIABLE_REPLACE_KEYS])
         assertEquals(action, PluginAction.from(values))
@@ -18,20 +18,20 @@ class PluginProtocolTest {
     }
 
     @Test fun `reading current settings needs no argument and ignores a stale one`() {
-        val action = PluginAction(Method.GET_CURRENT, null, "a.host", "key")
+        val action = PluginAction(Method.STATE_GET, null, "a.host", "key")
         assertFalse(action.toBundleValues().containsKey(PluginAction.KEY_ARG))
         assertNull(PluginAction.from(action.toBundleValues() + (PluginAction.KEY_ARG to "leftover"))!!.arg)
     }
 
     @Test fun `incomplete, foreign or unsupported settings are rejected`() {
-        val valid = PluginAction(Method.SET_VALUES, """{"cpu":[]}""", "a.host", "key").toBundleValues()
+        val valid = PluginAction(Method.TUNING_SET, """{"cpu":[]}""", "a.host", "key").toBundleValues()
         listOf(
             valid - PluginAction.KEY_HOST,
             valid - PluginAction.KEY_KEY,
             valid - PluginAction.KEY_ARG,
             valid + (PluginAction.KEY_ARG to "  "),
             valid + (PluginAction.KEY_VERSION to "2"),
-            valid + (PluginAction.KEY_METHOD to Method.LIST_PROFILES),
+            valid + (PluginAction.KEY_METHOD to Method.PROFILE_LIST),
             valid + (PluginAction.KEY_METHOD to "reboot"),
             mapOf("com.other.plugin.KEY" to "x"),
         ).forEach { assertNull(it.toString(), PluginAction.from(it)) }

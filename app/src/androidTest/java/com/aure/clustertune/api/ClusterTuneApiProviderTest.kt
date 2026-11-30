@@ -33,13 +33,13 @@ class ClusterTuneApiProviderTest {
     private fun Bundle.data(): JsonObject = Json.parseToJsonElement(getString("data")!!).jsonObject
 
     @Test fun discoveryIsReachableAndVersioned() {
-        val reply = call("get_api_info", extras = Bundle().apply { putInt("api_version", 1) })
+        val reply = call("api.info", extras = Bundle().apply { putInt("api_version", 1) })
         assertTrue(reply.getBoolean("ok"))
         assertEquals(1, reply.getInt("api_version"))
         val data = reply.data()
         assertEquals("kHz", data["cpu_frequency_unit"]!!.jsonPrimitive.content)
         assertEquals("Hz", data["gpu_frequency_unit"]!!.jsonPrimitive.content)
-        assertTrue(data["methods"]!!.jsonArray.any { it.jsonPrimitive.content == "set_app_assignment" })
+        assertTrue(data["methods"]!!.jsonArray.any { it.jsonPrimitive.content == "app.set" })
     }
 
     @Test fun versionsUnknownExtrasAndMethodsReturnStructuredErrors() {
@@ -48,9 +48,9 @@ class ClusterTuneApiProviderTest {
             Bundle().apply { putString("api_version", "1") } to "unsupported_version",
             Bundle().apply { putString("caller_uid", "0") } to "invalid_argument",
             Bundle().apply { putString("calling_package", "com.aure.clustertune") } to "invalid_argument",
-            Bundle().apply { putString("expected_revision", "0123456789abcdef") } to "invalid_argument",
+            Bundle().apply { putString("if_revision", "0123456789abcdef") } to "invalid_argument",
         ).forEach { (extras, code) ->
-            val reply = call("get_api_info", extras = extras)
+            val reply = call("api.info", extras = extras)
             assertFalse(reply.getBoolean("ok"))
             assertEquals(code, reply.getString("code"))
         }
@@ -60,15 +60,15 @@ class ClusterTuneApiProviderTest {
     }
 
     @Test fun malformedMutationsAreRejectedWithoutAHost() {
-        val reply = call("set_values", """{"gpu":{"min_hz":123}}""")
+        val reply = call("tuning.set", """{"gpu":{"min_hz":123}}""")
         assertFalse(reply.getBoolean("ok"))
         assertEquals("invalid_argument", reply.getString("code"))
         assertNotNull(reply.getString("message"))
-        assertEquals("invalid_argument", call("set_app_assignment", """{"package":"bad package","profile_id":"x"}""").getString("code"))
+        assertEquals("invalid_argument", call("app.set", """{"package":"bad package","profile_id":"x"}""").getString("code"))
     }
 
     @Test fun unavailableTuningExplainsWhy() {
-        val reply = call("get_current")
+        val reply = call("state.get")
         assumeTrue("Privileged tuning is available on this device", reply.getString("code") == "unavailable")
         val reason = reply.data()["reason"]!!.jsonPrimitive.content
         assertTrue(reason, reason in setOf("no_execution_method", "host_unavailable", "no_cpu_policies"))
@@ -94,35 +94,35 @@ class ClusterTuneApiProviderTest {
 
     @Test fun assignmentChangesNotifyObserversAndRoundTrip() {
         val target = "com.android.settings"
-        val listed = call("list_app_assignments")
+        val listed = call("app.list")
         assumeTrue(listed.getBoolean("ok"))
         assumeTrue("Do not overwrite a real assignment", listed.data()["assignments"]!!.jsonArray
             .none { it.jsonObject["package"]!!.jsonPrimitive.content == target })
-        val profile = call("list_profiles").data()["profiles"]!!.jsonArray.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.content
+        val profile = call("profile.list").data()["profiles"]!!.jsonArray.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.content
         assumeTrue("No profile to assign", profile != null)
 
         val thread = HandlerThread("api-observer").apply { start() }
         val changed = CountDownLatch(1)
         val observer = object : ContentObserver(Handler(thread.looper)) {
             override fun onChange(selfChange: Boolean, changedUri: Uri?) {
-                if (changedUri?.lastPathSegment == ClusterTuneApi.PATH_APP_ASSIGNMENTS) changed.countDown()
+                if (changedUri?.lastPathSegment == ClusterTuneApi.PATH_APP) changed.countDown()
             }
         }
         resolver.registerContentObserver(uri, true, observer)
         try {
-            val saved = call("set_app_assignment", """{"package":"$target","profile_id":"$profile"}""")
+            val saved = call("app.set", """{"package":"$target","profile_id":"$profile"}""")
             assumeTrue("Settings is not visible to ClusterTune: ${saved.getString("message")}", saved.getString("code") != "invalid_argument")
             assertTrue(saved.getString("message"), saved.getBoolean("ok"))
             assertEquals(profile, saved.data()["assignment"]!!.jsonObject["profile"]!!.jsonObject["id"]!!.jsonPrimitive.content)
             assertTrue("No change notification", changed.await(5, TimeUnit.SECONDS))
-            assertTrue(call("list_app_assignments").data()["assignments"]!!.jsonArray
+            assertTrue(call("app.list").data()["assignments"]!!.jsonArray
                 .any { it.jsonObject["package"]!!.jsonPrimitive.content == target })
         } finally {
-            val cleared = call("clear_app_assignment", target)
+            val cleared = call("app.clear", target)
             resolver.unregisterContentObserver(observer)
             thread.quitSafely()
             assertTrue(cleared.getBoolean("ok"))
         }
-        assertFalse(call("clear_app_assignment", target).data()["removed"]!!.jsonPrimitive.content.toBoolean())
+        assertFalse(call("app.clear", target).data()["removed"]!!.jsonPrimitive.content.toBoolean())
     }
 }

@@ -62,8 +62,8 @@ internal data class PluginAction(
         const val VERSION = "1"
 
         /** API methods offered as plugin actions, in the editor's order. */
-        val METHODS = listOf(Method.APPLY_PROFILE, Method.SET_VALUES, Method.SET_APP_ASSIGNMENT, Method.CLEAR_APP_ASSIGNMENT, Method.GET_CURRENT)
-        private val METHODS_WITHOUT_ARG = setOf(Method.GET_CURRENT)
+        val METHODS = listOf(Method.PROFILE_APPLY, Method.TUNING_SET, Method.APP_SET, Method.APP_CLEAR, Method.STATE_GET)
+        private val METHODS_WITHOUT_ARG = setOf(Method.STATE_GET)
 
         fun from(values: Map<String, Any?>): PluginAction? {
             if (values[KEY_VERSION] != VERSION) return null

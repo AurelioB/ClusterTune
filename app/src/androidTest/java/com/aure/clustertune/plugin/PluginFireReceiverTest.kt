@@ -71,12 +71,12 @@ class PluginFireReceiverTest {
     }
 
     @Test fun completionIntentsAddressedToClusterTuneAreNotDelivered() {
-        val values = PluginAction(Method.GET_CURRENT, null, host, allowedKey()).toBundleValues()
+        val values = PluginAction(Method.STATE_GET, null, host, allowedKey()).toBundleValues()
         assertNull(fire(values, addressedToClusterTune = true, waitSeconds = 5))
     }
 
     @Test fun anAllowedHostsActionRunsAndReturnsTaskerVariables() {
-        val (code, variables) = fire(PluginAction(Method.GET_CURRENT, null, host, allowedKey()).toBundleValues())!!
+        val (code, variables) = fire(PluginAction(Method.STATE_GET, null, host, allowedKey()).toBundleValues())!!
         val apiCode = variables.getString(PluginVariables.CODE)
         // The emulator has no privileged host, so get_current is reached but reports unavailable.
         assertTrue(apiCode, apiCode in setOf(ClusterTuneApi.ErrorCode.OK, ClusterTuneApi.ErrorCode.UNAVAILABLE))
@@ -87,22 +87,22 @@ class PluginFireReceiverTest {
 
     @Test fun wrongKeysDeniedHostsAndForgottenHostsAreRefused() {
         val key = allowedKey()
-        val forged = fire(PluginAction(Method.GET_CURRENT, null, host, "forged").toBundleValues())!!
+        val forged = fire(PluginAction(Method.STATE_GET, null, host, "forged").toBundleValues())!!
         assertEquals(TaskerExtensions.RESULT_CODE_FAILED, forged.first)
         assertEquals(ClusterTuneApi.ErrorCode.ACCESS_DENIED, forged.second.getString(PluginVariables.CODE))
         assertNotNull(forged.second.getString(TaskerExtensions.VARIABLE_ERROR_MESSAGE))
 
         runBlocking { store.decide(host, "Instrumentation host", AccessDecision.DENIED) }
         assertEquals(ClusterTuneApi.ErrorCode.ACCESS_DENIED,
-            fire(PluginAction(Method.GET_CURRENT, null, host, key).toBundleValues())!!.second.getString(PluginVariables.CODE))
+            fire(PluginAction(Method.STATE_GET, null, host, key).toBundleValues())!!.second.getString(PluginVariables.CODE))
 
         runBlocking { store.remove(host) }
         assertEquals("a forgotten host's old actions stop working", ClusterTuneApi.ErrorCode.ACCESS_DENIED,
-            fire(PluginAction(Method.GET_CURRENT, null, host, key).toBundleValues())!!.second.getString(PluginVariables.CODE))
+            fire(PluginAction(Method.STATE_GET, null, host, key).toBundleValues())!!.second.getString(PluginVariables.CODE))
     }
 
     @Test fun incompleteSettingsAreReportedInsteadOfIgnored() {
-        val (code, variables) = fire(mapOf(PluginAction.KEY_VERSION to PluginAction.VERSION, PluginAction.KEY_METHOD to Method.APPLY_PROFILE))!!
+        val (code, variables) = fire(mapOf(PluginAction.KEY_VERSION to PluginAction.VERSION, PluginAction.KEY_METHOD to Method.PROFILE_APPLY))!!
         assertEquals(TaskerExtensions.RESULT_CODE_FAILED, code)
         assertEquals(ClusterTuneApi.ErrorCode.INVALID_ARGUMENT, variables.getString(PluginVariables.CODE))
     }

@@ -1,5 +1,6 @@
 package com.aure.clustertune.cli
 
+import com.aure.clustertune.api.ClusterTuneApiContract
 import com.aure.clustertune.api.contract.ClusterTuneApi
 import com.aure.clustertune.api.contract.ClusterTuneApi.ErrorCode
 import com.aure.clustertune.api.contract.ClusterTuneApi.Method
@@ -36,32 +37,37 @@ internal sealed interface CliCommand {
 internal class CliUsageError(message: String) : Exception(message)
 
 internal val CLI_USAGE = """
-    Usage: clustertune COMMAND [ARGS] [--json]
+    Usage: clustertune RESOURCE VERB [ARGS] [--json]     (or RESOURCE alone for its read verb)
 
-      profiles                     List profiles
-      profile NAME                 Apply a profile by name (medium, "Large Underclock", stock) or ID
-      current                      Live and saved settings, owner, Auto Tune, app detection
-      caps                         CPU policies, frequency steps and governors
-      set SETTING...               Change part of the saved normal settings
-      assignments                  List per-app assignments
-      assign PACKAGE PROFILE       Apply a profile while PACKAGE is visible
-      assign PACKAGE SETTING...    Apply custom values while PACKAGE is visible
-      assign PACKAGE autotune=FPS  Let Auto Tune hold FPS while PACKAGE is visible
-      unassign PACKAGE             Remove an assignment
-      api                          API version and methods
+      state                              What is applied now and why (state get)
+      tuning                             Saved settings and their revision (tuning get)
+      tuning set SETTING...              Change part of the saved settings and apply them
+      profile                            List profiles (profile list)
+      profile apply NAME                 Apply a profile by name (medium, large u, stock) or ID
+      app                                List per-app assignments (app list)
+      app set PACKAGE PROFILE            Apply a profile while PACKAGE is visible
+      app set PACKAGE SETTING...         Apply custom values while PACKAGE is visible
+      app set PACKAGE autotune=FPS       Let Auto Tune hold FPS while PACKAGE is visible
+      app clear PACKAGE                  Remove an assignment
+      device                             CPU policies, frequency steps, governors, GPU (device get)
+      api                                API version, methods and shortcuts (api info)
+
+    Commands are the API's method names with a space: profile apply = profile.apply (also accepted).
 
     Settings: cpu.max, cpuN.max, cpuN.min, cpuN.gov, gpu.max, gpu.gov, for example
-      clustertune set cpu6.max=2.4GHz gpu.max=600 cpu.gov=schedutil cpu0.min=stock
+      clustertune tuning set cpu6.max=2.4GHz gpu.max=600 cpu.gov=schedutil cpu0.min=stock
     Frequencies are MHz unless given as GHz, kHz or Hz, and snap to the nearest supported step
     (maximums down, minimums up). stock resets a frequency, default resets a governor.
 
     Options:
       --json             Print the raw JSON reply
-      --if-revision REV  Only apply if the saved settings still have revision REV (profile, set)
+      --if-revision REV  Only apply if the saved settings still have revision REV (profile apply, tuning set)
 
     Exit status: 0 ok, 1 API error, 2 usage error, 3 access denied or waiting for approval,
     4 ClusterTune did not answer. The first command asks on the device to allow ADB shell.
 """.trimIndent()
+
+private val READ_METHODS = setOf(Method.API_INFO, Method.STATE_GET, Method.TUNING_GET, Method.PROFILE_LIST, Method.APP_LIST, Method.DEVICE_GET)
 
 /** Parses command-line arguments; throws [CliUsageError]. */
 internal fun parseCliArgs(args: List<String>): CliCommand {
@@ -81,39 +87,39 @@ internal fun parseCliArgs(args: List<String>): CliCommand {
         }
         index++
     }
-    val command = words.firstOrNull() ?: return CliCommand.Help
-    val rest = words.drop(1)
-    fun none(method: String): CliCommand.Call {
-        if (rest.isNotEmpty()) throw CliUsageError("$command takes no arguments")
-        return CliCommand.Call(method, json = json)
-    }
-    fun joined(what: String): String {
-        if (rest.isEmpty()) throw CliUsageError("$command needs $what")
-        return rest.joinToString(" ")
-    }
-    val call = when (command) {
-        "help" -> return CliCommand.Help
-        "api" -> none(Method.GET_API_INFO)
-        "profiles" -> none(Method.LIST_PROFILES)
-        "current" -> none(Method.GET_CURRENT)
-        "caps", "capabilities" -> none(Method.GET_CAPABILITIES)
-        "assignments" -> none(Method.LIST_APP_ASSIGNMENTS)
-        "profile" -> CliCommand.Call(Method.APPLY_PROFILE, joined("a profile name or ID"), revision, json)
-        "set" -> CliCommand.Call(Method.SET_VALUES, joined("settings, for example cpu6.max=2.4GHz"), revision, json)
-        "assign" -> {
-            if (rest.size < 2) throw CliUsageError("assign needs a package and a profile, settings or autotune=FPS")
-            CliCommand.Call(Method.SET_APP_ASSIGNMENT, rest.joinToString(" "), json = json)
+    val first = words.firstOrNull() ?: return CliCommand.Help
+    if (first == "help") return CliCommand.Help
+    // `resource verb`, `resource.verb`, or a bare resource for its read method.
+    val (method, rest) = when {
+        words.size >= 2 && "$first.${words[1]}" in ClusterTuneApiContract.METHODS -> "$first.${words[1]}" to words.drop(2)
+        '.' in first -> (ClusterTuneApiContract.canonicalMethod(first) ?: throw CliUsageError("Unknown command $first")) to words.drop(1)
+        first in ClusterTuneApiContract.SHORTCUTS -> {
+            if (words.size > 1) {
+                val verbs = ClusterTuneApiContract.METHODS.filter { it.startsWith("$first.") }.joinToString { it.replace('.', ' ') }
+                throw CliUsageError("Unknown command \"$first ${words[1]}\". $first commands: $verbs")
+            }
+            ClusterTuneApiContract.SHORTCUTS.getValue(first) to emptyList()
         }
-        "unassign" -> {
-            if (rest.size != 1) throw CliUsageError("unassign needs one package name")
-            CliCommand.Call(Method.CLEAR_APP_ASSIGNMENT, rest.single(), json = json)
+        else -> throw CliUsageError("Unknown command $first")
+    }
+    val name = method.replace('.', ' ')
+    val arg = when {
+        method in READ_METHODS -> {
+            if (rest.isNotEmpty()) throw CliUsageError("$name takes no arguments")
+            null
         }
-        else -> throw CliUsageError("Unknown command $command")
+        method == Method.APP_CLEAR -> rest.singleOrNull() ?: throw CliUsageError("$name needs one package name")
+        method == Method.APP_SET -> {
+            if (rest.size < 2) throw CliUsageError("$name needs a package and a profile, settings or autotune=FPS")
+            rest.joinToString(" ")
+        }
+        rest.isEmpty() -> throw CliUsageError(if (method == Method.PROFILE_APPLY) "$name needs a profile name or ID" else "$name needs settings, for example cpu6.max=2.4GHz")
+        else -> rest.joinToString(" ")
     }
-    if (revision != null && call.method !in setOf(Method.APPLY_PROFILE, Method.SET_VALUES)) {
-        throw CliUsageError("--if-revision applies only to profile and set")
+    if (revision != null && method !in ClusterTuneApiContract.TUNING_MUTATIONS) {
+        throw CliUsageError("--if-revision applies only to profile apply and tuning set")
     }
-    return call
+    return CliCommand.Call(method, arg, revision, json)
 }
 
 /** Runs one command; returns the exit status. */
@@ -156,15 +162,20 @@ private fun exitFor(reply: JsonObject): Int = when {
 }
 
 internal fun formatReply(method: String, data: JsonObject): String = when (method) {
-    Method.LIST_PROFILES -> formatProfiles(data)
-    Method.GET_CURRENT -> formatCurrent(data)
-    Method.GET_CAPABILITIES -> formatCapabilities(data)
-    Method.LIST_APP_ASSIGNMENTS -> formatAssignments(data)
-    Method.APPLY_PROFILE, Method.SET_VALUES -> formatApplied(data)
-    Method.SET_APP_ASSIGNMENT -> formatAssigned(data)
-    Method.CLEAR_APP_ASSIGNMENT ->
+    Method.PROFILE_LIST -> formatProfiles(data)
+    Method.STATE_GET -> formatState(data)
+    Method.TUNING_GET -> formatTuning(data)
+    Method.DEVICE_GET -> formatCapabilities(data)
+    Method.APP_LIST -> formatAssignments(data)
+    Method.PROFILE_APPLY, Method.TUNING_SET -> formatApplied(data)
+    Method.APP_SET -> formatAssigned(data)
+    Method.APP_CLEAR ->
         if (data.bool("removed") == true) "Assignment removed\n" else "There was no assignment for this package\n"
-    Method.GET_API_INFO -> "ClusterTune API ${data["api_version"]}\nMethods: ${data.strings("methods").joinToString()}\n"
+    Method.API_INFO -> buildString {
+        appendLine("ClusterTune API ${data["api_version"]}")
+        appendLine("Methods: ${data.strings("methods").joinToString()}")
+        appendLine("Shortcuts: ${data.obj("shortcuts")?.entries?.joinToString { (resource, method) -> "$resource = ${(method as? JsonPrimitive)?.contentOrNull}" }}")
+    }
     else -> data.toString() + "\n"
 }
 
@@ -174,7 +185,7 @@ private fun formatProfiles(data: JsonObject): String = buildString {
     append(table(listOf("NAME", "ID", "SOURCE"), rows))
 }
 
-private fun formatCurrent(data: JsonObject): String {
+private fun formatState(data: JsonObject): String {
     val rows = mutableListOf<List<String>>()
     rows += listOf("Profile", data.obj("profile")?.str("name") ?: "custom values")
     data.objects("cpu").forEach { cpu ->
@@ -182,9 +193,6 @@ private fun formatCurrent(data: JsonObject): String {
         rows += listOf("CPU ${cpu.int("id")}", "$range   ${cpu.str("governor") ?: "-"}")
     }
     data.obj("gpu")?.let { gpu -> rows += listOf("GPU", "max ${gpu.int("max_hz").hz()}   ${gpu.str("governor") ?: "-"}") }
-    data.obj("normal")?.let { normal ->
-        rows += listOf("Saved", "${normal.obj("profile")?.str("name") ?: "custom values"} · revision ${normal.str("revision")}")
-    }
     data.obj("effective")?.let { effective ->
         rows += listOf("Applied by", "${effective.str("source")}: ${effective.str("name")}")
     }
@@ -198,6 +206,22 @@ private fun formatCurrent(data: JsonObject): String {
     data.obj("app_detection")?.let { detection ->
         rows += listOf("App detection", if (detection.bool("connected") == true) "connected" else "disconnected: ${detection.str("error") ?: "unknown"}")
     }
+    return table(null, rows)
+}
+
+/** The saved settings; unset values read as they do in the short syntax (stock, default). */
+private fun formatTuning(data: JsonObject): String {
+    val rows = mutableListOf<List<String>>()
+    rows += listOf("Profile", data.obj("profile")?.str("name") ?: "custom values")
+    data.objects("cpu").forEach { cpu ->
+        val min = cpu.int("min_khz")?.khz() ?: "stock"
+        val max = cpu.int("max_khz")?.khz() ?: "stock"
+        rows += listOf("CPU ${cpu.int("id")}", "min $min · max $max · gov ${cpu.str("governor") ?: "default"}")
+    }
+    data.obj("gpu")?.let { gpu ->
+        rows += listOf("GPU", "max ${gpu.int("max_hz")?.hz() ?: "stock"} · gov ${gpu.str("governor") ?: "default"}")
+    }
+    rows += listOf("Revision", data.str("revision").orEmpty())
     return table(null, rows)
 }
 

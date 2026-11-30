@@ -76,18 +76,22 @@ internal data class ExternalApiResponse(
 
 /** Parsing and complete target validation are separate from the backend's mutating methods. */
 internal class ExternalApiService(private val backend: ExternalApiBackend) {
-    suspend fun execute(method: String, arg: String?, extras: Map<String, Any?> = emptyMap()): ExternalApiResponse = try {
-        val expectedRevision = parseExtras(method, extras)
-        if (method !in ClusterTuneApiContract.METHODS) fail("unknown_method", "Unknown method: $method")
+    suspend fun execute(name: String, arg: String?, extras: Map<String, Any?> = emptyMap()): ExternalApiResponse = try {
+        val method = ClusterTuneApiContract.canonicalMethod(name)
+        val ifRevision = parseExtras(method ?: name, extras)
+        if (method == null) {
+            fail(ClusterTuneApi.ErrorCode.UNKNOWN_METHOD, "Unknown method: $name. Methods: ${ClusterTuneApiContract.METHODS.joinToString()}, " +
+                "or a resource alone (${ClusterTuneApiContract.SHORTCUTS.keys.joinToString()}) for its read method")
+        }
         if ((arg?.length ?: 0) > ClusterTuneApiContract.MAX_REQUEST_CHARS) {
             fail("invalid_argument", "Request is too large")
         }
         val data = when (method) {
-            ClusterTuneApi.Method.GET_API_INFO -> {
+            ClusterTuneApi.Method.API_INFO -> {
                 requireNoArgument(arg)
                 apiInfo()
             }
-            ClusterTuneApi.Method.LIST_PROFILES -> {
+            ClusterTuneApi.Method.PROFILE_LIST -> {
                 requireNoArgument(arg)
                 val state = backend.readState()
                 buildJsonObject {
@@ -95,23 +99,29 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
                     put("profiles", JsonArray(state.displayProfiles.map(::profileJson)))
                 }
             }
-            ClusterTuneApi.Method.GET_CAPABILITIES -> {
+            ClusterTuneApi.Method.DEVICE_GET -> {
                 requireNoArgument(arg)
                 capabilitiesJson(backend.readState())
             }
-            ClusterTuneApi.Method.GET_CURRENT -> {
+            ClusterTuneApi.Method.STATE_GET -> {
                 requireNoArgument(arg)
                 val state = backend.readState()
                 requireAvailable(state)
-                currentJson(state, backend.readContext())
+                stateJson(state, backend.readContext())
             }
-            ClusterTuneApi.Method.APPLY_PROFILE -> {
+            ClusterTuneApi.Method.TUNING_GET -> {
+                requireNoArgument(arg)
+                val state = backend.readState()
+                requireAvailable(state)
+                tuningJson(state, backend.readContext())
+            }
+            ClusterTuneApi.Method.PROFILE_APPLY -> {
                 val query = requireIdentifier(arg, "A profile ID or name is required")
                 val state = backend.readState()
                 requireAvailable(state)
-                applyTarget(state, resolveProfile(state, query), expectedRevision)
+                applyTarget(state, resolveProfile(state, query), ifRevision)
             }
-            ClusterTuneApi.Method.SET_VALUES -> {
+            ClusterTuneApi.Method.TUNING_SET -> {
                 val shortSettings = if (isShortSyntax(arg)) parseShortSettings(arg!!) else null
                 val jsonPatch = if (shortSettings == null) parsePatch(arg) else null
                 val state = backend.readState()
@@ -120,22 +130,22 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
                     ?: ShortPatch(jsonPatch!!, emptyList())
                 val stored = backend.readContext().storedNormal
                 val baseRevision = normalRevision(stored)
-                if (expectedRevision != null && expectedRevision != baseRevision) conflict(baseRevision)
+                if (ifRevision != null && ifRevision != baseRevision) conflict(baseRevision)
                 val target = resolvePatch(state, resolveNormalSettings(state, stored), patch.json)
                 // A partial update is relative to the saved settings it was built from, so it is
                 // always conditional on them, even when the caller supplied no revision.
-                applyTarget(state, target, expectedRevision ?: baseRevision, patch.adjusted)
+                applyTarget(state, target, ifRevision ?: baseRevision, patch.adjusted)
             }
-            ClusterTuneApi.Method.LIST_APP_ASSIGNMENTS -> {
+            ClusterTuneApi.Method.APP_LIST -> {
                 requireNoArgument(arg)
                 assignmentsJson(backend.readState(), backend.readContext())
             }
-            ClusterTuneApi.Method.SET_APP_ASSIGNMENT -> setAssignment(parseAssignment(arg))
-            ClusterTuneApi.Method.CLEAR_APP_ASSIGNMENT -> {
+            ClusterTuneApi.Method.APP_SET -> setAssignment(parseAssignment(arg))
+            ClusterTuneApi.Method.APP_CLEAR -> {
                 val packageName = requirePackageName(requireIdentifier(arg, "A package name is required"))
                 buildJsonObject { put("removed", backend.deleteAssignment(packageName)) }
             }
-            else -> fail("unknown_method", "Unknown method: $method")
+            else -> fail(ClusterTuneApi.ErrorCode.UNKNOWN_METHOD, "Unknown method: $name")
         }
         // Mutations have already happened at this point; never turn their success into a failure.
         if (method !in MUTATIONS && data.toString().length > ClusterTuneApiContract.MAX_RESPONSE_CHARS) {
@@ -333,10 +343,10 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
                 fail("unsupported_version", "Supported API version: ${ClusterTuneApi.VERSION}")
             }
         }
-        if (ClusterTuneApi.Extra.EXPECTED_REVISION !in extras) return null
-        requireArgument(method in ClusterTuneApiContract.NORMAL_MUTATIONS, "expected_revision applies only to apply_profile and set_values")
-        val revision = extras[ClusterTuneApi.Extra.EXPECTED_REVISION]
-        requireArgument(revision is String && REVISION_PATTERN.matches(revision), "expected_revision must be a revision from get_current")
+        if (ClusterTuneApi.Extra.IF_REVISION !in extras) return null
+        requireArgument(method in ClusterTuneApiContract.TUNING_MUTATIONS, "if_revision applies only to profile.apply and tuning.set")
+        val revision = extras[ClusterTuneApi.Extra.IF_REVISION]
+        requireArgument(revision is String && REVISION_PATTERN.matches(revision), "if_revision must be a revision from tuning.get")
         return revision as String
     }
 
@@ -433,9 +443,9 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
     )
 
     private companion object {
-        val EXTRA_KEYS = setOf(ClusterTuneApi.Extra.API_VERSION, ClusterTuneApi.Extra.EXPECTED_REVISION)
-        val MUTATIONS = ClusterTuneApiContract.NORMAL_MUTATIONS +
-            setOf(ClusterTuneApi.Method.SET_APP_ASSIGNMENT, ClusterTuneApi.Method.CLEAR_APP_ASSIGNMENT)
+        val EXTRA_KEYS = setOf(ClusterTuneApi.Extra.API_VERSION, ClusterTuneApi.Extra.IF_REVISION)
+        val MUTATIONS = ClusterTuneApiContract.TUNING_MUTATIONS +
+            setOf(ClusterTuneApi.Method.APP_SET, ClusterTuneApi.Method.APP_CLEAR)
         val REVISION_PATTERN = Regex("[0-9a-f]{16}")
         val AUTO_TUNE = Regex("auto_?tune=(\\d{1,4})", RegexOption.IGNORE_CASE)
         const val MAX_TARGET_FPS = 1000
@@ -449,7 +459,7 @@ internal class ExternalApiFailure(
 ) : Exception(message)
 
 /**
- * The saved normal settings that `set_values` patches, resolved exactly like the repository's
+ * The saved normal settings (`tuning`) that `tuning.set` patches, resolved exactly like the repository's
  * normal-baseline repair: invalid or missing state becomes Stock, and an unset or unsupported
  * GPU value becomes the Stock GPU ceiling.
  */
@@ -486,7 +496,7 @@ internal fun normalRevision(stored: StoredNormalSettings): String {
 
 internal fun conflict(currentRevision: String?): Nothing = throw ExternalApiFailure(
     "conflict",
-    "The saved settings changed. Read get_current and retry with its revision.",
+    "The saved settings changed. Read tuning.get and retry with its revision.",
     buildJsonObject { put("revision", currentRevision?.let(::JsonPrimitive) ?: JsonNull) },
 )
 
@@ -590,14 +600,11 @@ private fun JsonObjectBuilder.putAvailability(state: TunerState) {
 private fun apiInfo() = buildJsonObject {
     put("api_version", ClusterTuneApi.VERSION)
     put("methods", strings(ClusterTuneApiContract.METHODS))
-    put("cpu_frequency_unit", "kHz")
-    put("gpu_frequency_unit", "Hz")
-    put("extras", strings(listOf(ClusterTuneApi.Extra.API_VERSION, ClusterTuneApi.Extra.EXPECTED_REVISION)))
-    put("notification_uris", strings(listOf(
-        ClusterTuneApi.PATH_STATE,
-        ClusterTuneApi.PATH_PROFILES,
-        ClusterTuneApi.PATH_APP_ASSIGNMENTS,
-    ).map { "${ClusterTuneApi.URI}/$it" }))
+    put("shortcuts", buildJsonObject { ClusterTuneApiContract.SHORTCUTS.forEach { (resource, method) -> put(resource, method) } })
+    put("cpu_frequency_unit", ClusterTuneApi.CPU_FREQUENCY_UNIT)
+    put("gpu_frequency_unit", ClusterTuneApi.GPU_FREQUENCY_UNIT)
+    put("extras", strings(listOf(ClusterTuneApi.Extra.API_VERSION, ClusterTuneApi.Extra.IF_REVISION)))
+    put("notification_uris", strings(listOf(ClusterTuneApi.URI_STATE, ClusterTuneApi.URI_TUNING, ClusterTuneApi.URI_PROFILE, ClusterTuneApi.URI_APP)))
 }
 
 private fun controlsCpuJson(ids: Collection<Int>, maximums: Map<Int, Int>, controls: ProfileControls) =
@@ -644,7 +651,8 @@ private fun appDetectionJson(context: ExternalApiContext) = buildJsonObject {
     put("error", context.appDetectionError?.take(500).json())
 }
 
-private fun currentJson(state: TunerState, context: ExternalApiContext) = buildJsonObject {
+/** What is applied right now and why: `state.get`. */
+private fun stateJson(state: TunerState, context: ExternalApiContext) = buildJsonObject {
     val profileId = state.activeDisplayProfileId?.takeUnless {
         it == ProfileStateResolver.MANUAL_PROFILE_ID || state.autoTuneRuntime.active
     }
@@ -663,17 +671,6 @@ private fun currentJson(state: TunerState, context: ExternalApiContext) = buildJ
         put("governor", state.actualControls.gpuGovernor.json())
         put("requested_governor", state.appliedControls.gpuGovernor.json())
     } } ?: JsonNull)
-    val normal = resolveNormalSettings(state, context.storedNormal)
-    put("normal", buildJsonObject {
-        put("revision", normalRevision(context.storedNormal))
-        put("profile", normal.profileId?.takeUnless { it == ProfileStateResolver.MANUAL_PROFILE_ID }
-            ?.let { profileIdentity(it, profileName(state, it)) } ?: JsonNull)
-        put("cpu", controlsCpuJson(state.policies.map { it.id }, normal.values, normal.controls))
-        put("gpu", state.gpuPolicy?.let { buildJsonObject {
-            put("max_hz", normal.gpuValue.json())
-            put("governor", normal.controls.gpuGovernor.json())
-        } } ?: JsonNull)
-    })
     put("effective", context.effective?.let { effective -> buildJsonObject {
         put("source", effective.source.name.lowercase())
         put("id", effective.id)
@@ -693,6 +690,19 @@ private fun currentJson(state: TunerState, context: ExternalApiContext) = buildJ
         put("message", state.autoTuneRuntime.message?.take(500).json())
     })
     put("app_detection", appDetectionJson(context))
+}
+
+/** The saved settings ClusterTune applies and restores, and their revision: `tuning.get`. */
+private fun tuningJson(state: TunerState, context: ExternalApiContext) = buildJsonObject {
+    val normal = resolveNormalSettings(state, context.storedNormal)
+    put("revision", normalRevision(context.storedNormal))
+    put("profile", normal.profileId?.takeUnless { it == ProfileStateResolver.MANUAL_PROFILE_ID }
+        ?.let { profileIdentity(it, profileName(state, it)) } ?: JsonNull)
+    put("cpu", controlsCpuJson(state.policies.map { it.id }, normal.values, normal.controls))
+    put("gpu", state.gpuPolicy?.let { buildJsonObject {
+        put("max_hz", normal.gpuValue.json())
+        put("governor", normal.controls.gpuGovernor.json())
+    } } ?: JsonNull)
 }
 
 private fun assignmentJson(assignment: AppProfileAssignment, state: TunerState, autoTuneEnabled: Boolean) = buildJsonObject {

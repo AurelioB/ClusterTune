@@ -34,7 +34,7 @@ internal class AmBroadcastTransport(private val packageName: String) : CliTransp
             addAll(listOf("/system/bin/am", "broadcast", "-n", "$packageName/com.aure.clustertune.api.ShellApiReceiver"))
             addAll(listOf("--es", ClusterTuneApi.Shell.EXTRA_METHOD, method))
             arg?.let { addAll(listOf("--es", ClusterTuneApi.Shell.EXTRA_ARG, it)) }
-            expectedRevision?.let { addAll(listOf("--es", ClusterTuneApi.Extra.EXPECTED_REVISION, it)) }
+            expectedRevision?.let { addAll(listOf("--es", ClusterTuneApi.Extra.IF_REVISION, it)) }
         }
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().use { it.readText() }

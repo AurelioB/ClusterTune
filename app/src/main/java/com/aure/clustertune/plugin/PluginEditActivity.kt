@@ -143,7 +143,7 @@ class PluginEditActivity : ComponentActivity() {
 
     @Composable
     private fun Editor(config: Phase.Configure, existing: PluginAction?) {
-        var method by remember { mutableStateOf(existing?.method ?: Method.APPLY_PROFILE) }
+        var method by remember { mutableStateOf(existing?.method ?: Method.PROFILE_APPLY) }
         var arg by remember { mutableStateOf(existing?.arg.orEmpty()) }
         val needsArg = PluginAction.needsArgument(method)
         Column(
@@ -166,7 +166,7 @@ class PluginEditActivity : ComponentActivity() {
                     }
                 }
             }
-            if (method == Method.APPLY_PROFILE && config.profiles.isNotEmpty()) {
+            if (method == Method.PROFILE_APPLY && config.profiles.isNotEmpty()) {
                 Text(stringResource(R.string.plugin_pick_profile), style = MaterialTheme.typography.titleSmall)
                 config.profiles.forEach { profile ->
                     FilterChip(selected = arg == profile.id, onClick = { arg = profile.id }, label = { Text(profile.name) })
@@ -180,7 +180,7 @@ class PluginEditActivity : ComponentActivity() {
                     label = { Text(argLabel(method)) },
                     placeholder = { Text(argExample(method), fontFamily = FontFamily.Monospace) },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    minLines = if (method == Method.SET_VALUES || method == Method.SET_APP_ASSIGNMENT) 3 else 1,
+                    minLines = if (method == Method.TUNING_SET || method == Method.APP_SET) 3 else 1,
                 )
                 Text(stringResource(R.string.plugin_variables_hint), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -218,39 +218,39 @@ class PluginEditActivity : ComponentActivity() {
 
     private fun blurb(action: PluginAction, profiles: List<PerformanceProfile>): String {
         val target = when (action.method) {
-            Method.APPLY_PROFILE -> profiles.firstOrNull { it.id == action.arg }?.name ?: action.arg
+            Method.PROFILE_APPLY -> profiles.firstOrNull { it.id == action.arg }?.name ?: action.arg
             else -> action.arg
         }
         return listOfNotNull(methodLabel(action.method), target?.take(80)).joinToString(": ")
     }
 
     private fun methodLabel(method: String) = getString(when (method) {
-        Method.APPLY_PROFILE -> R.string.plugin_method_apply_profile
-        Method.SET_VALUES -> R.string.plugin_method_set_values
-        Method.SET_APP_ASSIGNMENT -> R.string.plugin_method_set_assignment
-        Method.CLEAR_APP_ASSIGNMENT -> R.string.plugin_method_clear_assignment
+        Method.PROFILE_APPLY -> R.string.plugin_method_apply_profile
+        Method.TUNING_SET -> R.string.plugin_method_set_values
+        Method.APP_SET -> R.string.plugin_method_set_assignment
+        Method.APP_CLEAR -> R.string.plugin_method_clear_assignment
         else -> R.string.plugin_method_get_current
     })
 
     private fun methodDescription(method: String) = getString(when (method) {
-        Method.APPLY_PROFILE -> R.string.plugin_method_apply_profile_description
-        Method.SET_VALUES -> R.string.plugin_method_set_values_description
-        Method.SET_APP_ASSIGNMENT -> R.string.plugin_method_set_assignment_description
-        Method.CLEAR_APP_ASSIGNMENT -> R.string.plugin_method_clear_assignment_description
+        Method.PROFILE_APPLY -> R.string.plugin_method_apply_profile_description
+        Method.TUNING_SET -> R.string.plugin_method_set_values_description
+        Method.APP_SET -> R.string.plugin_method_set_assignment_description
+        Method.APP_CLEAR -> R.string.plugin_method_clear_assignment_description
         else -> R.string.plugin_method_get_current_description
     })
 
     private fun argLabel(method: String) = getString(when (method) {
-        Method.APPLY_PROFILE -> R.string.plugin_arg_profile
-        Method.CLEAR_APP_ASSIGNMENT -> R.string.plugin_arg_package
-        Method.SET_APP_ASSIGNMENT -> R.string.plugin_arg_assignment
+        Method.PROFILE_APPLY -> R.string.plugin_arg_profile
+        Method.APP_CLEAR -> R.string.plugin_arg_package
+        Method.APP_SET -> R.string.plugin_arg_assignment
         else -> R.string.plugin_arg_settings
     })
 
     private fun argExample(method: String) = when (method) {
-        Method.APPLY_PROFILE -> "stock"
-        Method.SET_VALUES -> "cpu0.max=1500 gpu.max=600"
-        Method.SET_APP_ASSIGNMENT -> "com.example.game stock"
+        Method.PROFILE_APPLY -> "stock"
+        Method.TUNING_SET -> "cpu0.max=1500 gpu.max=600"
+        Method.APP_SET -> "com.example.game stock"
         else -> "com.example.game"
     }
 

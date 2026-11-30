@@ -30,9 +30,10 @@ import kotlinx.coroutines.launch
  * Auto Tune ceiling steps are deliberately not signalled, only session start/stop/target.
  */
 internal object ExternalApiChanges {
-    val STATE_URI: Uri = "${ClusterTuneApi.URI}/${ClusterTuneApi.PATH_STATE}".toUri()
-    val PROFILES_URI: Uri = "${ClusterTuneApi.URI}/${ClusterTuneApi.PATH_PROFILES}".toUri()
-    val ASSIGNMENTS_URI: Uri = "${ClusterTuneApi.URI}/${ClusterTuneApi.PATH_APP_ASSIGNMENTS}".toUri()
+    val STATE_URI: Uri = ClusterTuneApi.URI_STATE.toUri()
+    val TUNING_URI: Uri = ClusterTuneApi.URI_TUNING.toUri()
+    val PROFILE_URI: Uri = ClusterTuneApi.URI_PROFILE.toUri()
+    val APP_URI: Uri = ClusterTuneApi.URI_APP.toUri()
 
     private val installed = AtomicBoolean(false)
     @Volatile private var resolver: ContentResolver? = null
@@ -51,20 +52,20 @@ internal object ExternalApiChanges {
                 .changes().collect { notify(STATE_URI) }
         }
         scope.launch {
-            profiles.normalSettings.retrying().changes().collect { notify(STATE_URI) }
+            profiles.normalSettings.retrying().changes().collect { notify(TUNING_URI) }
         }
         scope.launch {
             combine(profiles.profiles, profiles.displayOrder) { stored, order -> stored to order }
-                .retrying().changes().collect { notify(PROFILES_URI) }
+                .retrying().changes().collect { notify(PROFILE_URI) }
         }
         scope.launch {
             combine(profiles.appProfileAssignments, settings.settings.map { it.autoTuneEnabled }) { assignments, enabled ->
                 assignments to enabled
-            }.retrying().changes().collect { notify(ASSIGNMENTS_URI) }
+            }.retrying().changes().collect { notify(APP_URI) }
         }
     }
 
-    /** Signals that live or saved settings changed. Safe to call before [install] (no-op). */
+    /** Signals that live settings changed (an apply). Safe to call before [install] (no-op). */
     fun notifyState() = notify(STATE_URI)
 
     private fun notify(uri: Uri) {

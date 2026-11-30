@@ -11,22 +11,22 @@ import org.junit.Test
 class ExternalApiShellTest {
     @Test fun `broadcast extras map to the same method, argument and API extras as a provider call`() {
         val (method, arg, extras) = shellApiRequest(mapOf(
-            "method" to "set_values", "arg" to """{"cpu":[]}""", "expected_revision" to "0123456789abcdef",
+            "method" to "tuning.set", "arg" to """{"cpu":[]}""", "if_revision" to "0123456789abcdef",
         ))!!
-        assertEquals("set_values", method)
+        assertEquals("tuning.set", method)
         assertEquals("""{"cpu":[]}""", arg)
-        assertEquals(mapOf("expected_revision" to "0123456789abcdef"), extras)
-        assertEquals(Triple("get_current", null, emptyMap<String, Any?>()), shellApiRequest(mapOf("method" to "get_current")))
+        assertEquals(mapOf("if_revision" to "0123456789abcdef"), extras)
+        assertEquals(Triple("state.get", null, emptyMap<String, Any?>()), shellApiRequest(mapOf("method" to "state.get")))
     }
 
     @Test fun `a missing method or non-string reserved field is rejected`() {
         assertNull(shellApiRequest(emptyMap()))
         assertNull(shellApiRequest(mapOf("method" to 3)))
-        assertNull(shellApiRequest(mapOf("method" to "apply_profile", "arg" to 7)))
+        assertNull(shellApiRequest(mapOf("method" to "profile.apply", "arg" to 7)))
     }
 
     @Test fun `unknown broadcast extras reach the service and are rejected there`() = kotlinx.coroutines.test.runTest {
-        val (method, arg, extras) = shellApiRequest(mapOf("method" to "get_api_info", "caller_uid" to "0"))!!
+        val (method, arg, extras) = shellApiRequest(mapOf("method" to "api.info", "caller_uid" to "0"))!!
         val backend = object : ExternalApiBackend {
             override val ownPackageName = "com.aure.clustertune"
             override suspend fun readState() = error("not reached")

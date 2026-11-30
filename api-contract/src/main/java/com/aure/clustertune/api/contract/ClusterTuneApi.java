@@ -4,8 +4,12 @@ package com.aure.clustertune.api.contract;
  * Public contract of ClusterTune's external API, version {@value #VERSION}.
  *
  * <p>Copy this file into a client, or depend on the {@code api-contract} module. It contains only
- * constants: names and values never change within an API version. Behaviour, argument JSON and
- * reply fields are documented in {@code docs/external-api.md}.
+ * constants: names and values never change within an API version. Methods, arguments and replies
+ * are documented in the project wiki (https://github.com/AurelioB/ClusterTune/wiki).
+ *
+ * <p>Methods are named {@code resource.verb} ({@link Method}); a bare {@link Resource} name is
+ * accepted for that resource's read method, for example {@code profile} for {@code profile.list}.
+ * The {@code clustertune} command line uses the same names with a space: {@code clustertune profile apply medium}.
  *
  * <p>Entry points:
  * <ul>
@@ -13,7 +17,7 @@ package com.aure.clustertune.api.contract;
  *       {@link Extra} values, and a reply {@code Bundle} keyed by {@link Result}. No permission is declared: the
  *       first call from an app asks the user to allow it (like root managers do); the decision is remembered and
  *       can be changed in ClusterTune's Settings. Call from a worker thread: the first call can wait for the user.</li>
- *   <li>ADB shell: the same calls through {@code content call}, or {@link Shell} where firmware omits {@code content}.</li>
+ *   <li>ADB shell: the {@code clustertune} command line, {@code content call}, or {@link Shell}.</li>
  *   <li>Automation apps (Tasker, MacroDroid, Automate): ClusterTune's action plugin, configured in the automation app.</li>
  * </ul>
  */
@@ -29,30 +33,54 @@ public final class ClusterTuneApi {
     public static final String CPU_FREQUENCY_UNIT = "kHz";
     public static final String GPU_FREQUENCY_UNIT = "Hz";
 
-    /** Paths under {@link #URI} for {@code ContentObserver}s; notifications carry no data. */
-    public static final String PATH_STATE = "state";
-    public static final String PATH_PROFILES = "profiles";
-    public static final String PATH_APP_ASSIGNMENTS = "app_assignments";
-    public static final String URI_STATE = URI + "/" + PATH_STATE;
-    public static final String URI_PROFILES = URI + "/" + PATH_PROFILES;
-    public static final String URI_APP_ASSIGNMENTS = URI + "/" + PATH_APP_ASSIGNMENTS;
+    /** The things the API acts on; also the bare method names accepted for each resource's read method. */
+    public static final class Resource {
+        private Resource() {}
+        /** What is applied right now and why (read only). */
+        public static final String STATE = "state";
+        /** The saved CPU/GPU settings ClusterTune applies and restores. */
+        public static final String TUNING = "tuning";
+        public static final String PROFILE = "profile";
+        /** Per-app assignments. */
+        public static final String APP = "app";
+        /** Hardware capabilities: CPU policies, frequency steps, governors, GPU. */
+        public static final String DEVICE = "device";
+        public static final String API = "api";
+    }
 
-    /** Provider {@code call} method names. */
+    /** Paths under {@link #URI} for {@code ContentObserver}s, one per changing resource; notifications carry no data. */
+    public static final String PATH_STATE = Resource.STATE;
+    public static final String PATH_TUNING = Resource.TUNING;
+    public static final String PATH_PROFILE = Resource.PROFILE;
+    public static final String PATH_APP = Resource.APP;
+    public static final String URI_STATE = URI + "/" + PATH_STATE;
+    public static final String URI_TUNING = URI + "/" + PATH_TUNING;
+    public static final String URI_PROFILE = URI + "/" + PATH_PROFILE;
+    public static final String URI_APP = URI + "/" + PATH_APP;
+
+    /** Provider {@code call} method names, {@code resource.verb}. */
     public static final class Method {
         private Method() {}
-        public static final String GET_API_INFO = "get_api_info";
-        public static final String LIST_PROFILES = "list_profiles";
-        public static final String GET_CAPABILITIES = "get_capabilities";
-        public static final String GET_CURRENT = "get_current";
-        /** {@code arg}: a profile ID from {@link #LIST_PROFILES}, or its name or a unique start of a word in it. */
-        public static final String APPLY_PROFILE = "apply_profile";
-        /** {@code arg}: settings such as {@code cpu6.max=2.4GHz gpu.max=600} (MHz by default, snapped to supported steps) or a JSON settings object; a partial update to the saved normal settings. */
-        public static final String SET_VALUES = "set_values";
-        public static final String LIST_APP_ASSIGNMENTS = "list_app_assignments";
+        /** API version, methods, units, extras and notification URIs. Shortcut: {@code api}. */
+        public static final String API_INFO = "api.info";
+        /** Live limits and governors, the effective owner, Auto Tune and app detection. Shortcut: {@code state}. */
+        public static final String STATE_GET = "state.get";
+        /** The saved settings and their {@code revision}. Shortcut: {@code tuning}. */
+        public static final String TUNING_GET = "tuning.get";
+        /** {@code arg}: settings such as {@code cpu6.max=2.4GHz gpu.max=600} (MHz by default, snapped to supported steps) or a JSON settings object; changes part of the saved settings and applies them. */
+        public static final String TUNING_SET = "tuning.set";
+        /** Shortcut: {@code profile}. */
+        public static final String PROFILE_LIST = "profile.list";
+        /** {@code arg}: a profile ID, its name, or a unique start of a word in its name. Saves and applies it. */
+        public static final String PROFILE_APPLY = "profile.apply";
+        /** Shortcut: {@code app}. */
+        public static final String APP_LIST = "app.list";
         /** {@code arg}: {@code PACKAGE PROFILE}, {@code PACKAGE SETTINGS...}, {@code PACKAGE autotune=FPS} or a JSON assignment object. */
-        public static final String SET_APP_ASSIGNMENT = "set_app_assignment";
+        public static final String APP_SET = "app.set";
         /** {@code arg}: a package name. */
-        public static final String CLEAR_APP_ASSIGNMENT = "clear_app_assignment";
+        public static final String APP_CLEAR = "app.clear";
+        /** Policies, frequency steps, governors and GPU. Shortcut: {@code device}. */
+        public static final String DEVICE_GET = "device.get";
     }
 
     /** Optional request extras for provider calls. */
@@ -60,8 +88,8 @@ public final class ClusterTuneApi {
         private Extra() {}
         /** Integer; only {@link ClusterTuneApi#VERSION} is accepted. */
         public static final String API_VERSION = "api_version";
-        /** String; {@code get_current}'s {@code normal.revision}. Only for apply_profile and set_values. */
-        public static final String EXPECTED_REVISION = "expected_revision";
+        /** String; the {@code revision} from {@code tuning.get}. Only for {@code profile.apply} and {@code tuning.set}. */
+        public static final String IF_REVISION = "if_revision";
     }
 
     /** Keys of every provider reply {@code Bundle}. */

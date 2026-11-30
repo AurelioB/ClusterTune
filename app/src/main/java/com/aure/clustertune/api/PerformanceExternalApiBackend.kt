@@ -116,10 +116,10 @@ internal class ExternalApiManualApply(
             }
         }
         if (!isTokenCurrent(token)) {
-            throw ExternalApiFailure("superseded", "Hardware was updated, but a newer manual request superseded it. Read get_current.")
+            throw ExternalApiFailure("superseded", "Hardware was updated, but a newer manual request superseded it. Read state.get and tuning.get.")
         }
         if (!outcome.normalStatePersisted) {
-            throw ExternalApiFailure("persistence_failed", "Hardware was updated, but the normal profile could not be saved. Read get_current before retrying.")
+            throw ExternalApiFailure("persistence_failed", "Hardware was updated, but the saved settings could not be stored. Read tuning.get before retrying.")
         }
         val profileId = target.profileId ?: ProfileStateResolver.MANUAL_PROFILE_ID
         runCatching { recordSwitch(profileId, target.profileName) }

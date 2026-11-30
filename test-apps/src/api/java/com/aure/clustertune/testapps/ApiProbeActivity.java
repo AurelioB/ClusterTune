@@ -68,7 +68,7 @@ public final class ApiProbeActivity extends Activity {
                 ContentResolver resolver = getContentResolver();
                 switch (operation) {
                     case "call":
-                        Bundle reply = resolver.call(URI, ClusterTuneApi.Method.GET_API_INFO, null, null);
+                        Bundle reply = resolver.call(URI, ClusterTuneApi.Method.API_INFO, null, null);
                         if (reply == null) throw new IllegalStateException("No API reply");
                         result.put("code", reply.getString(ClusterTuneApi.Result.CODE));
                         result.put("status", reply.getBoolean(ClusterTuneApi.Result.OK) ? "allowed" : reply.getString(ClusterTuneApi.Result.CODE));
