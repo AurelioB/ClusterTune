@@ -32,7 +32,8 @@ Names and values never change within an API version.
 
 There is no Android permission to request. ClusterTune identifies every caller by its real Binder UID and asks the user the first time an app calls, the way Magisk or KernelSU ask about root:
 
-- ClusterTune itself, root (UID 0) and the ADB shell (UID 2000) are always allowed.
+- ClusterTune itself and root (UID 0) are always allowed; root could change the clocks directly anyway.
+- ADB is asked about like an app, as "ADB shell", the first time a command arrives over USB or wireless debugging (see [ADB](#adb-and-a-short-on-device-command)). It can also be allowed in advance under **App access** in Settings.
 - An app the user allowed is allowed; an app the user denied gets `access_denied` and nothing runs. ClusterTune does not ask again until the user removes the app under **App access** in Settings.
 - An app ClusterTune has not seen before: its first call asks "Allow *App* to control ClusterTune?" with the app's icon and package name. Android does not let a background app open a dialog, so unless ClusterTune is on screen the question arrives as a high-importance notification; tapping it opens the dialog. That call **waits for the answer** (up to 60 seconds) and then runs, or returns `access_denied`. Other calls from the app while the question is open, and a call whose question was not answered in time, return `access_pending` without running; the notification stays until the question expires.
 
@@ -196,7 +197,9 @@ App assignments make ClusterTune apply settings while an app is visible, exactly
 
 ## ADB and a short on-device command
 
-Android's built-in `content` command reaches the same provider; no extra service or root shell is needed:
+Android's built-in `content` command reaches the same provider; no extra service or root shell is needed.
+
+ADB is not trusted automatically. The first command asks "Allow ADB shell to control ClusterTune?" on the device and waits for the answer (up to 60 seconds through `content`, 45 seconds through the broadcast fallback below). The answer is remembered. To skip the question, open ClusterTune's Settings and switch on **ADB shell** under **App access** before the first command; switching it off or **Remove** works as for apps. While the question is open, or after it was not answered in time, commands return `access_pending`; after **Don't allow** they return `access_denied`.
 
 ```sh
 adb shell content call --uri content://com.aure.clustertune.api --method get_api_info
@@ -230,7 +233,7 @@ adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method
 adb shell 'am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method set_values --es arg '\''{"cpu":[{"id":0,"min_khz":null}]}'\'''
 ```
 
-Pass the method as `--es method`, its argument as `--es arg`, and API extras as their own extras (`--es expected_revision …`, `--ei api_version 1`). The reply is the same reply as JSON, with `data` nested, printed as `Broadcast completed: result=-1, data="{…}"` (`result=1` on an API failure). The receiver requires senders to hold `android.permission.DUMP`, which the ADB shell, root and the system hold; an ordinary app can only obtain it through an explicit `pm grant` over ADB. Apps should use the provider. Calls through either entry point are serialized together.
+Pass the method as `--es method`, its argument as `--es arg`, and API extras as their own extras (`--es expected_revision …`, `--ei api_version 1`). The reply is the same reply as JSON, with `data` nested, printed as `Broadcast completed: result=-1, data="{…}"` (`result=1` on an API failure). The receiver requires senders to hold `android.permission.DUMP`, which the ADB shell, root and the system hold; an ordinary app can only obtain it through an explicit `pm grant` over ADB. Android does not say which of them sent a broadcast, so every call here, including a root shell's, uses the ADB shell decision. Apps should use the provider. Calls through either entry point are serialized together.
 
 The optional repository helper makes commands shorter and uses `content` when present, otherwise the broadcast entry point. Install it once on the device:
 
@@ -340,5 +343,6 @@ Not covered: root execution.
 - JVM (660 passed in total): access decisions for ClusterTune/root/shell, allowed, denied, unknown, unidentified and shared-UID callers; decision changes keeping last use and the plugin key; plugin key checks; request deduplication, expiry and cap; the waiting first call (allow, deny, unanswered, concurrent `access_pending`) (`AppAccessTest`); plugin settings round trip and validation, result variables, and completion-intent targets (`PluginProtocolTest`). Android lint: 0 errors (56 existing warnings).
 - Instrumentation (10 passed: 6 provider, 4 `PluginFireReceiverTest`): an allowed host's action runs and returns Tasker variables through the completion intent and records last use; a forged key, a denied host and a removed host get `access_denied`; incomplete settings get `invalid_argument`; a completion intent addressed to ClusterTune is not delivered.
 - By hand, with the API test client as a separate app (UID 10224): its first provider call posted the notification (Android blocked the dialog from the background, as described above); tapping it opened the dialog, and **Allow** completed the waiting call. A second call was answered without asking. Settings → **App access** listed the app; switching it to Denied made calls return `access_denied` and unsupported entry points throw `SecurityException`. In the plugin editor, the denied app saw the "not allowed" message; after **Remove**, the editor asked first, then saved "Apply profile: Stock" with a hidden key. Firing it returned `unavailable` (no PServer/root on the emulator) with `%errmsg` and the failure result code; a forged key returned `access_denied`; a saved "Remove an app assignment" action returned `ok`. Denying the host stopped its action and allowing it again restored it with the same key.
+- ADB approval (same emulator, fresh install; JVM 661 passed with ADB's decision tests, lint unchanged): the first `adb shell content call` blocked and posted "ADB shell wants to control ClusterTune"; the dialog showed the ADB wording, and **Allow** completed the call. The broadcast fallback then worked without asking. Settings listed **ADB shell** first; switching it off made both `content call` and `am broadcast` return `access_denied`; **Remove** returned it to "Asks on first use"; switching it on before the next command let that command run without a question. After clearing ClusterTune's data, a first `am broadcast` asked through the notification and **Don't allow** returned `access_denied` to the waiting broadcast and to a later `content call`.
 
 Not tested: real Tasker, MacroDroid and Automate setups, and the dialog opening directly while ClusterTune is on screen.

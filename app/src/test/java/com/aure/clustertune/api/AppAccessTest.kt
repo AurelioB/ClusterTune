@@ -15,10 +15,21 @@ class AppAccessTest {
 
     @After fun clear() = AppAccessRequests.clear()
 
-    @Test fun `ClusterTune, root and the ADB shell are trusted without asking`() {
-        listOf(own, ROOT_UID, SHELL_UID).forEach { uid ->
+    @Test fun `only ClusterTune and root are trusted without asking`() {
+        listOf(own, ROOT_UID).forEach { uid ->
             assertEquals("UID $uid", CallerAccess.Trusted, decideAccess(uid, own, emptyList(), emptyList()))
         }
+    }
+
+    @Test fun `ADB is asked about once, as one identity, whatever packages Android reports`() {
+        assertEquals(CallerAccess.Unknown(ADB_PACKAGE), decideAccess(SHELL_UID, own, emptyList(), emptyList()))
+        assertEquals(CallerAccess.Unknown(ADB_PACKAGE), decideAccess(SHELL_UID, own, listOf("a.other"), emptyList()))
+        val allowed = entry(ADB_PACKAGE, AccessDecision.ALLOWED)
+        assertEquals(CallerAccess.Allowed(allowed), decideAccess(SHELL_UID, own, emptyList(), listOf(allowed)))
+        val denied = entry(ADB_PACKAGE, AccessDecision.DENIED)
+        assertEquals(CallerAccess.Denied(denied), decideAccess(SHELL_UID, own, emptyList(), listOf(denied)))
+        assertEquals("allowing ADB does not allow an app", CallerAccess.Unknown("a.new"),
+            decideAccess(10_400, own, listOf("a.new"), listOf(allowed)))
     }
 
     @Test fun `other apps are allowed, denied or asked about by their package`() {

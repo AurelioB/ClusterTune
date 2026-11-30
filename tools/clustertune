@@ -14,6 +14,8 @@ Usage: clustertune api | profiles | current | capabilities | assignments
 
 Frequencies use kHz for CPU and Hz for GPU. Use capabilities to get valid values.
 EXPECTED_REVISION is current's normal.revision; the write fails with conflict if it changed.
+The first command asks on the device to allow ADB shell; allow it there, or in advance under
+Settings > App access in ClusterTune.
 EOF
 }
 

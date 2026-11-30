@@ -446,16 +446,17 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (appAccess.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.settings_app_access_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             appAccess.forEach { item ->
                 val status = buildList {
-                    add(stringResource(if (item.allowed) R.string.settings_app_access_allowed else R.string.settings_app_access_denied))
+                    add(
+                        stringResource(
+                            when {
+                                !item.decided -> R.string.settings_app_access_ask_first
+                                item.allowed -> R.string.settings_app_access_allowed
+                                else -> R.string.settings_app_access_denied
+                            },
+                        ),
+                    )
                     item.lastUsedAtMillis?.let { millis ->
                         add(
                             if (System.currentTimeMillis() - millis < android.text.format.DateUtils.MINUTE_IN_MILLIS) {
@@ -474,16 +475,33 @@ fun SettingsScreen(
                     ) {
                         AppIcon(icon = item.icon, contentDescription = null, modifier = Modifier.size(40.dp))
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(item.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(item.packageName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (item.isAdb) stringResource(R.string.settings_app_access_adb) else item.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                if (item.isAdb) stringResource(R.string.settings_app_access_adb_description) else item.packageName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         CtSwitch(checked = item.allowed, onCheckedChange = { allowed -> onAppAccessChange(item, allowed) })
                     }
-                    TextButton(onClick = { onRemoveAppAccess(item) }, modifier = Modifier.align(Alignment.End)) {
-                        Text(stringResource(R.string.settings_app_access_remove))
+                    if (item.decided) {
+                        TextButton(onClick = { onRemoveAppAccess(item) }, modifier = Modifier.align(Alignment.End)) {
+                            Text(stringResource(R.string.settings_app_access_remove))
+                        }
                     }
                 }
+            }
+            if (appAccess.none { !it.isAdb }) {
+                Text(
+                    text = stringResource(R.string.settings_app_access_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         }

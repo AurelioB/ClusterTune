@@ -69,3 +69,7 @@ internal fun appLabel(context: Context, packageName: String): String? = try {
 } catch (_: PackageManager.NameNotFoundException) {
     null
 }
+
+/** The name shown in access questions, App access and History; ADB has a fixed name. */
+internal fun accessLabel(context: Context, packageName: String): String =
+    if (packageName == ADB_PACKAGE) ADB_LABEL else appLabel(context, packageName) ?: packageName

@@ -26,7 +26,7 @@ data class AppAccessEntry(
 
 /** Who is calling, as far as ClusterTune is concerned. */
 internal sealed interface CallerAccess {
-    /** ClusterTune itself, root or the ADB shell. */
+    /** ClusterTune itself or root, which could change the clocks directly anyway. */
     data object Trusted : CallerAccess
     data class Allowed(val entry: AppAccessEntry) : CallerAccess
     data class Denied(val entry: AppAccessEntry) : CallerAccess
@@ -40,17 +40,26 @@ internal const val ROOT_UID = 0
 internal const val SHELL_UID = 2000
 
 /**
+ * ADB is asked about like an app: commands over USB or wireless debugging are not a given on a
+ * user's device, and ClusterTune's API is far easier to automate than raw sysfs writes. Android
+ * reports this package for the shell UID; it identifies ADB's entry in App access.
+ */
+internal const val ADB_PACKAGE = "com.android.shell"
+internal const val ADB_LABEL = "ADB shell"
+
+/**
  * Decides from the Binder caller's UID and the packages Android reports for it. Apps sharing a UID
  * are allowed if any of them is allowed, denied if any is denied, and otherwise asked about by the
- * first package name, so the decision is stable.
+ * first package name, so the decision is stable. The shell UID always maps to [ADB_PACKAGE].
  */
 internal fun decideAccess(callingUid: Int, ownUid: Int, packages: List<String>, entries: List<AppAccessEntry>): CallerAccess {
-    if (callingUid == ownUid || callingUid == ROOT_UID || callingUid == SHELL_UID) return CallerAccess.Trusted
-    if (packages.isEmpty()) return CallerAccess.Unidentified
-    val known = entries.filter { it.packageName in packages }
+    if (callingUid == ownUid || callingUid == ROOT_UID) return CallerAccess.Trusted
+    val identities = if (callingUid == SHELL_UID) listOf(ADB_PACKAGE) else packages
+    if (identities.isEmpty()) return CallerAccess.Unidentified
+    val known = entries.filter { it.packageName in identities }
     known.firstOrNull { it.decision == AccessDecision.ALLOWED }?.let { return CallerAccess.Allowed(it) }
     known.firstOrNull { it.decision == AccessDecision.DENIED }?.let { return CallerAccess.Denied(it) }
-    return CallerAccess.Unknown(packages.sorted().first())
+    return CallerAccess.Unknown(identities.sorted().first())
 }
 
 /** Records a decision, keeping last use and the plugin key when an app is switched back to allowed. */

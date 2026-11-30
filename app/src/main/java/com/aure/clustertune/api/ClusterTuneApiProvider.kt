@@ -56,12 +56,8 @@ class ClusterTuneApiProvider : ContentProvider() {
         val store = ExternalApiRequests.container(context).appAccess
         return authorizeCaller(
             access = decideAccess(uid, Process.myUid(), packages, store.current()),
-            callerLabelForTrusted = when (uid) {
-                ROOT_UID -> "root"
-                SHELL_UID -> "adb shell"
-                else -> "ClusterTune"
-            },
-            labelFor = { packageName -> appLabel(context, packageName) ?: packageName },
+            callerLabelForTrusted = if (uid == ROOT_UID) "root" else "ClusterTune",
+            labelFor = { packageName -> accessLabel(context, packageName) },
             showPrompt = { request -> AppAccessPrompt.show(context, request) },
             recordUse = store::recordUse,
             nowMillis = System.currentTimeMillis(),

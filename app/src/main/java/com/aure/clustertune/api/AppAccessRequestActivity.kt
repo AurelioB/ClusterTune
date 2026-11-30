@@ -51,8 +51,12 @@ internal fun AccessRequestDialog(label: String, packageName: String, icon: Drawa
         title = { Text(stringResource(R.string.access_request_title, label)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.access_request_message, label))
-                Text(packageName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (packageName == ADB_PACKAGE) {
+                    Text(stringResource(R.string.access_request_message_adb))
+                } else {
+                    Text(stringResource(R.string.access_request_message, label))
+                    Text(packageName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         },
         confirmButton = { TextButton(onClick = onAllow) { Text(stringResource(R.string.access_allow)) } },

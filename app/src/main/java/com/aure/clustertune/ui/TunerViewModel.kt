@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.aure.clustertune.api.ADB_LABEL
+import com.aure.clustertune.api.ADB_PACKAGE
 import com.aure.clustertune.api.AccessDecision
 import com.aure.clustertune.api.AppAccessStore
 import com.aure.clustertune.autotune.AdaptiveTuneRuntime
@@ -114,9 +116,20 @@ class TunerViewModel(
         initialValue = emptyList(),
     )
 
+    /** ADB first (listed before it ever asks, so it can be allowed in advance), then the apps that asked. */
     val appAccess: StateFlow<List<AppAccessItem>> = appAccessStore.entries
         .map { entries ->
-            entries.map { entry ->
+            val adb = entries.firstOrNull { it.packageName == ADB_PACKAGE }
+            val adbItem = AppAccessItem(
+                packageName = ADB_PACKAGE,
+                label = ADB_LABEL,
+                icon = null,
+                allowed = adb?.decision == AccessDecision.ALLOWED,
+                lastUsedAtMillis = adb?.lastUsedAtMillis,
+                isAdb = true,
+                decided = adb != null,
+            )
+            listOf(adbItem) + entries.filter { it.packageName != ADB_PACKAGE }.map { entry ->
                 AppAccessItem(
                     packageName = entry.packageName,
                     label = entry.label,
