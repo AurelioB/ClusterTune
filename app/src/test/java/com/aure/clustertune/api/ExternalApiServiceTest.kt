@@ -622,48 +622,4 @@ class ExternalApiServiceTest {
             assertTrue(request, backend.saved.isEmpty())
         }
     }
-
-    @Test fun `a request object runs exactly like method, arg and extras`() = runTest {
-        val revision = normalRevision(rangeNormal)
-        val viaObject = backend()
-        val response = ExternalApiService(viaObject).execute("request",
-            """{"method":"tuning.set","arg":"cpu4.max=700kHz","if_revision":"$revision","api_version":1}""")
-        assertTrue(response.message, response.ok)
-        val viaFields = backend()
-        ExternalApiService(viaFields).execute("tuning.set", "cpu4.max=700kHz", mapOf("if_revision" to revision))
-        assertEquals(viaFields.applied, viaObject.applied)
-        assertEquals("cpu4.max", response.data.arr("adjusted").single().jsonObject.str("setting"))
-
-        // profile.apply hands if_revision to the backend, which compares it under the apply lock.
-        val profile = backend()
-        assertTrue(ExternalApiService(profile).execute("request", """{"method":"profile.apply","arg":"example","if_revision":"0000000000000000"}""").ok)
-        assertEquals("range" to "0000000000000000", profile.lastTarget.profileId to profile.applied.last().second)
-        assertEquals(ExternalApiService(backend()).execute("tuning", null).data,
-            ExternalApiService(backend()).execute("request", """{"method":"tuning"}""").data)
-    }
-
-    @Test fun `a request object can carry JSON settings as an object`() = runTest {
-        val backend = backend()
-        val response = ExternalApiService(backend).execute("request", """{"method":"tuning.set","arg":{"cpu":[{"id":4,"max_khz":600}]}}""")
-        assertTrue(response.message, response.ok)
-        assertEquals(600, backend.lastTarget.maximums[4])
-    }
-
-    @Test fun `malformed request objects fail before the host is touched`() = runTest {
-        listOf(
-            null, "", "[]", "{", """{"arg":"medium"}""", """{"method":7}""", """{"method":"request","arg":"{}"}""",
-            """{"method":"profile.apply","arg":"medium","label":"x"}""", """{"method":"profile.apply","arg":{"id":"medium"}}""",
-            """{"method":"tuning.set","arg":["cpu0.max=1"]}""", """{"method":"profile.apply","arg":"medium","if_revision":7}""",
-        ).forEach { request ->
-            val backend = backend()
-            assertEquals(request, "invalid_argument", ExternalApiService(backend).execute("request", request).code)
-            assertEquals(request, 0, backend.reads)
-        }
-        val outerRevision = backend()
-        assertEquals("if_revision belongs inside the object", "invalid_argument", ExternalApiService(outerRevision)
-            .execute("request", """{"method":"profile.apply","arg":"example"}""", mapOf("if_revision" to normalRevision(rangeNormal))).code)
-        assertEquals("unsupported_version", ExternalApiService(backend()).execute("request", """{"method":"api","api_version":2}""").code)
-        assertEquals("unknown_method", ExternalApiService(backend()).execute("request", """{"method":"nope"}""").code)
-        assertEquals("request", ExternalApiService(backend()).execute("api", null).data.str("request_method"))
-    }
 }

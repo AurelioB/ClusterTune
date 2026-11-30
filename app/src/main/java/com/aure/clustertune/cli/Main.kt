@@ -15,9 +15,7 @@ object Main {
     fun main(args: Array<String>) {
         val out = StringBuilder()
         val err = StringBuilder()
-        val status = runCli(args.toList(), AmBroadcastTransport(cliPackage(System.getenv())), out, err) {
-            System.`in`.bufferedReader().readText()
-        }
+        val status = runCli(args.toList(), AmBroadcastTransport(cliPackage(System.getenv())), out, err)
         print(out)
         System.err.print(err)
         System.out.flush()

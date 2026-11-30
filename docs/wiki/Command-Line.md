@@ -51,7 +51,6 @@ Settings use the [short syntax](API#short-settings-syntax): `cpu6.max=2.4GHz gpu
 | --- | --- |
 | `--json` | Print the raw reply object instead of the summary. Failures before ClusterTune answers are printed as the same kind of object, with `code` `usage_error` or `unreachable`, so stdout is always one JSON object |
 | `--if-revision REV` | For `profile apply` and `tuning set`: apply only if the saved settings still have revision `REV` (from `tuning`); otherwise fail with `conflict` |
-| `--request JSON` | Send a whole [request object](API#request-objects) instead of a command; `--request -` reads it from stdin. Its reply is formatted by the requested method |
 | `-h`, `--help` | Usage |
 
 ### Exit status
@@ -170,13 +169,6 @@ Assignment removed
 ```sh
 rev=$(adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune tuning --json | jq -r .data.revision)
 ct tuning set cpu6.max=2.4GHz --if-revision "$rev" || echo "settings changed meanwhile, re-read and retry"
-```
-
-Scripts that build requests as data can send them whole. `adb shell` passes stdin through, so the JSON needs no shell quoting:
-
-```sh
-jq -n --arg rev "$rev" '{method: "tuning.set", arg: {cpu: [{id: 6, max_khz: 2246400}]}, if_revision: $rev}' \
-  | adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune --request - --json
 ```
 
 ## How it works
