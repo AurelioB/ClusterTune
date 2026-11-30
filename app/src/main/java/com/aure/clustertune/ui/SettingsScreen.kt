@@ -473,7 +473,12 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AppIcon(icon = item.icon, contentDescription = null, modifier = Modifier.size(40.dp))
+                        AppIcon(
+                            icon = item.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(40.dp),
+                            placeholderSymbol = if (item.isAdb) "terminal" else "apps",
+                        )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 if (item.isAdb) stringResource(R.string.settings_app_access_adb) else item.label,

@@ -2144,6 +2144,8 @@ internal fun AppIcon(
     icon: Drawable?,
     contentDescription: String?,
     modifier: Modifier = Modifier,
+    /** Material symbol shown when there is no app icon. */
+    placeholderSymbol: String = "apps",
 ) {
     if (icon == null) {
         Surface(
@@ -2154,7 +2156,7 @@ internal fun AppIcon(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 CtIcon(
-                    symbol = "apps",
+                    symbol = placeholderSymbol,
                     contentDescription = contentDescription,
                     size = 24.dp,
                 )
