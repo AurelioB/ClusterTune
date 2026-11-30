@@ -67,9 +67,24 @@ class FrequencyRangeUiTest {
         }
     }
 
+    /**
+     * Opens the editor scrolled to its end, where cluster 7's card sits above the GPU card: shorter screens show
+     * only the first clusters at first. Swipes beside the sliders, like a user, since performScrollTo misjudges
+     * what is visible inside the editor dialog.
+     */
+    private fun editExampleProfile() {
+        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        repeat(2) {
+            compose.onNodeWithTag("profile_editor_body", useUnmergedTree = true).performTouchInput {
+                swipe(Offset(12f, height * 0.9f), Offset(12f, height * 0.1f), durationMillis = 300)
+            }
+        }
+        compose.onNodeWithContentDescription("Cluster 7 governor").assertIsDisplayed()
+    }
+
     @Test fun rangeAndGovernorsSurviveSavingAndReopening() {
         mainScreen()
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         compose.onNodeWithTag("frequency_min_7", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("frequency_max_7", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Cluster 7 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(3f) }
@@ -83,14 +98,14 @@ class FrequencyRangeUiTest {
             assertEquals("performance", saved!!.controls.cpuGovernors[7])
             assertEquals("msm-adreno-tz", saved!!.controls.gpuGovernor)
         }
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         assertCpuEndpoints(7, "1.25 GHz", "2.48 GHz")
         compose.onNodeWithText("Governor: performance ▾", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun touchingBothHandlesChangesTheRangeAndCancelDoesNotSave() {
         mainScreen()
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         val width = compose.onNodeWithTag("frequency_range_7", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
         compose.onNodeWithTag("frequency_min_7", useUnmergedTree = true).performTouchInput {
             swipe(center, center + Offset(width / 7f, 0f), durationMillis = 500)
@@ -103,18 +118,18 @@ class FrequencyRangeUiTest {
         assertCpuEndpoints(7, "1.25 GHz", "2.48 GHz")
         compose.onNodeWithText("Cancel", useUnmergedTree = true).performClick()
         compose.runOnIdle { assertNull(saved) }
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         assertCpuEndpoints(7, "941 MHz", "1.84 GHz")
     }
 
     @Test fun minimumsCannotCrossMaximumsAndSlidingToStockKeepsTheMaximum() {
         mainScreen()
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         compose.onNodeWithContentDescription("Cluster 7 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(100f) }
         assertCpuEndpoints(7, "1.84 GHz", "1.84 GHz")
         // Reopen the saved equal-endpoint profile before switching from accessibility input to touch.
         compose.onNodeWithText("Save", useUnmergedTree = true).performClick()
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         assertCpuEndpoints(7, "1.84 GHz", "1.84 GHz")
         val width = compose.onNodeWithTag("frequency_range_7", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
         compose.onNodeWithTag("frequency_min_7", useUnmergedTree = true).performTouchInput {
@@ -208,7 +223,7 @@ class FrequencyRangeUiTest {
 
     @Test fun stockEndpointsSurviveSavingWithoutClearingGovernors() {
         mainScreen()
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         compose.onNodeWithContentDescription("Cluster 7 minimum").performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
         compose.onNodeWithContentDescription("Cluster 7 maximum").performSemanticsAction(SemanticsActions.SetProgress) { it(100f) }
         assertCpuEndpoints(7, "Stock", "Stock")
@@ -219,7 +234,7 @@ class FrequencyRangeUiTest {
             assertEquals(3_187_200, saved!!.maxFrequencies[7])
             assertEquals(initial.currentControls.cpuGovernors, saved!!.controls.cpuGovernors)
         }
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         assertCpuEndpoints(7, "Stock", "Stock")
     }
 
@@ -248,7 +263,7 @@ class FrequencyRangeUiTest {
     @Test fun darkModeScreenshots() {
         mainScreen()
         compose.onNodeWithContentDescription("Edit Example range profile").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Edit Example range profile").performClick()
+        editExampleProfile()
         screenshot("profile-editor-dark.png")
         compose.onNodeWithContentDescription("Cluster 7 governor").performClick()
         screenshot("governor-menu-dark.png")
