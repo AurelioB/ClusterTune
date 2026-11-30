@@ -48,6 +48,8 @@ object HostHardwareStateReader {
                     ?: readPathlessKgslMinimum(fs, domain)
             },
             gpuCurrent = gpu?.curPath?.let { readLong(fs, it) }?.takeUnless { it == -1L },
+            cpuGovernors = capabilities.cpus.map { cpu -> cpu.governorPath?.let(fs::read)?.trim()?.takeIf(governorNamePattern::matches) },
+            gpuGovernor = gpu?.governorPath?.let(fs::read)?.trim()?.takeIf(governorNamePattern::matches),
         )
     }
 

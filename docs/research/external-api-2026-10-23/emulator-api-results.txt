@@ -1,0 +1,21 @@
+Emulator-only validation; ADB serial emulator-5554; shell UID 2000
+$ content call --uri content://com.aure.clustertune.api --method get_api_info
+Result: Bundle[{api_version=1, ok=true, code=ok, data={"api_version":1,"methods":["get_api_info","list_profiles","get_current","get_capabilities","apply_profile","set_values"],"permission":"com.aure.clustertune.permission.CONTROL_PROFILES","cpu_frequency_unit":"kHz","gpu_frequency_unit":"Hz"}}]
+$ content call --uri content://com.aure.clustertune.api --method get_capabilities
+Result: Bundle[{api_version=1, ok=true, code=ok, data={"available":false,"cpu":[{"id":0,"cores":[0],"min_khz":[1,2],"max_khz":[1,2],"stock_min_khz":1,"stock_max_khz":2,"governors":["conservative","powersave","performance","schedutil"]},{"id":1,"cores":[1],"min_khz":[1,2],"max_khz":[1,2],"stock_min_khz":1,"stock_max_khz":2,"governors":["conservative","powersave","performance","schedutil"]},{"id":2,"cores":[2],"min_khz":[1,2],"max_khz":[1,2],"stock_min_khz":1,"stock_max_khz":2,"governors":["conservative","powersave","performance","schedutil"]}],"gpu":null}}]
+$ content call --uri content://com.aure.clustertune.api --method get_current
+Result: Bundle[{api_version=1, ok=false, code=unavailable, data={}, message=Privileged CPU tuning is unavailable. Set up ClusterTune on a supported device first.}]
+$ content call --uri content://com.aure.clustertune.api --method list_profiles
+Result: Bundle[{api_version=1, ok=true, code=ok, data={"available":false,"profiles":[{"id":"virtual_stock","name":"Stock","source":"virtual","cpu":[{"id":0,"min_khz":null,"max_khz":2,"governor":null},{"id":1,"min_khz":null,"max_khz":2,"governor":null},{"id":2,"min_khz":null,"max_khz":2,"governor":null}],"gpu":{"max_hz":null,"governor":null}}]}}]
+$ content call --uri content://com.aure.clustertune.api --method apply_profile --arg virtual_stock
+Result: Bundle[{api_version=1, ok=false, code=unavailable, data={}, message=Privileged CPU tuning is unavailable. Set up ClusterTune on a supported device first.}]
+$ content call --uri content://com.aure.clustertune.api --method set_values --arg '{"gpu":{"min_hz":123}}'
+Result: Bundle[{api_version=1, ok=false, code=invalid_argument, data={}, message=Unknown settings: min_hz}]
+$ /data/local/tmp/clustertune api
+Result: Bundle[{api_version=1, ok=true, code=ok, data={"api_version":1,"methods":["get_api_info","list_profiles","get_current","get_capabilities","apply_profile","set_values"],"permission":"com.aure.clustertune.permission.CONTROL_PROFILES","cpu_frequency_unit":"kHz","gpu_frequency_unit":"Hz"}}]
+$ /data/local/tmp/clustertune set '{"gpu":{"min_hz":123}}'
+Result: Bundle[{api_version=1, ok=false, code=invalid_argument, data={}, message=Unknown settings: min_hz}]
+Separate ungranted client call
+{"uid":10195,"operation":"call","status":"denied","message":"ClusterTune API requires an explicit grant of com.aure.clustertune.permission.CONTROL_PROFILES"}
+Separate ungranted client getType
+{"uid":10195,"operation":"getType","status":"no_data"}

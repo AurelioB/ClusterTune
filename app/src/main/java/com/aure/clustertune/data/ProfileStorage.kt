@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aure.clustertune.model.AppProfileAssignment
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.PerformanceProfile
 import com.aure.clustertune.model.ProfileSwitchHistoryEntry
 import com.aure.clustertune.model.ProfileSource
@@ -17,9 +18,19 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "android_tuner")
 
+/** The saved normal settings, read from one DataStore snapshot. */
+data class StoredNormalSettings(
+    val values: Map<Int, Int> = emptyMap(),
+    val gpuMaximum: Int? = null,
+    val controls: ProfileControls = ProfileControls(),
+    val profileId: String? = null,
+)
+
 class ProfileStorage(private val context: Context) {
 
     private val profilesKey = stringPreferencesKey("user_profiles")
+    private val lastControlsKey = stringPreferencesKey("last_controls")
+    private val sleepRestoreControlsKey = stringPreferencesKey("sleep_restore_controls")
     private val lastValuesKey = stringPreferencesKey("last_values")
     private val lastGpuValueKey = stringPreferencesKey("last_gpu_value")
     private val selectedProfileKey = stringPreferencesKey("selected_profile")
@@ -75,6 +86,13 @@ class ProfileStorage(private val context: Context) {
         context.dataStore.edit { preferences -> preferences.remove(effectiveProfileStateKey) }
     }
 
+    val lastControls: Flow<ProfileControls> = context.dataStore.data.map {
+        ProfileStorageCodec.parseControls(it[lastControlsKey])
+    }.distinctUntilChanged()
+    val sleepRestoreControls: Flow<ProfileControls> = context.dataStore.data.map {
+        ProfileStorageCodec.parseControls(it[sleepRestoreControlsKey])
+    }.distinctUntilChanged()
+
     val lastValues: Flow<Map<Int, Int>> = context.dataStore.data.map { preferences ->
         ProfileStorageCodec.parseIntMap(preferences[lastValuesKey])
     }.distinctUntilChanged()
@@ -93,6 +111,15 @@ class ProfileStorage(private val context: Context) {
     val lastGpuValue: Flow<Int?> = context.dataStore.data.map { it[lastGpuValueKey] }
         .map { it?.toIntOrNull()?.takeIf { value -> value > 0 } }
         .distinctUntilChanged()
+
+    val normalSettings: Flow<StoredNormalSettings> = context.dataStore.data.map { preferences ->
+        StoredNormalSettings(
+            values = ProfileStorageCodec.parseIntMap(preferences[lastValuesKey]),
+            gpuMaximum = preferences[lastGpuValueKey]?.toIntOrNull()?.takeIf { it > 0 },
+            controls = ProfileStorageCodec.parseControls(preferences[lastControlsKey]),
+            profileId = preferences[lastAppliedDisplayProfileKey],
+        )
+    }.distinctUntilChanged()
     val sleepRestoreGpuValue: Flow<Int?> = context.dataStore.data.map { it[sleepRestoreGpuValueKey] }
         .map { it?.toIntOrNull()?.takeIf { value -> value > 0 } }
         .distinctUntilChanged()
@@ -180,17 +207,20 @@ class ProfileStorage(private val context: Context) {
         return updated
     }
 
-    suspend fun deleteAppProfileAssignment(packageName: String) {
+    /** Returns whether an assignment for [packageName] existed and was removed. */
+    suspend fun deleteAppProfileAssignment(packageName: String): Boolean {
+        var removed = false
         context.dataStore.edit { preferences ->
-            val updated = ProfileStorageCodec
-                .parseAppProfileAssignments(preferences[appProfileAssignmentsKey])
-                .filterNot { it.packageName == packageName }
+            val existing = ProfileStorageCodec.parseAppProfileAssignments(preferences[appProfileAssignmentsKey])
+            val updated = existing.filterNot { it.packageName == packageName }
+            removed = updated.size != existing.size
             if (updated.isEmpty()) {
                 preferences.remove(appProfileAssignmentsKey)
             } else {
                 preferences[appProfileAssignmentsKey] = ProfileStorageCodec.encodeAppProfileAssignments(updated)
             }
         }
+        return removed
     }
 
     suspend fun deleteAppProfileAssignmentsForProfile(profileId: String) {
@@ -304,8 +334,14 @@ class ProfileStorage(private val context: Context) {
         }
     }
 
-    suspend fun persistNormalProfileState(values: Map<Int, Int>, profileId: String?, gpuValue: Int?) {
+    suspend fun persistNormalProfileState(
+        values: Map<Int, Int>,
+        profileId: String?,
+        gpuValue: Int?,
+        controls: ProfileControls = ProfileControls(),
+    ) {
         context.dataStore.edit { preferences ->
+            preferences[lastControlsKey] = ProfileStorageCodec.encodeControls(controls)
             preferences[lastValuesKey] = ProfileStorageCodec.encodeIntMap(values)
             if (gpuValue == null) preferences.remove(lastGpuValueKey) else preferences[lastGpuValueKey] = gpuValue.toString()
             if (profileId == null) preferences.remove(lastAppliedDisplayProfileKey) else preferences[lastAppliedDisplayProfileKey] = profileId
@@ -318,8 +354,10 @@ class ProfileStorage(private val context: Context) {
         lastAppliedProfileId: String?,
         gpuValue: Int?,
         selectedProfileId: String?,
+        controls: ProfileControls = ProfileControls(),
     ) {
         context.dataStore.edit { preferences ->
+            preferences[lastControlsKey] = ProfileStorageCodec.encodeControls(controls)
             preferences[lastValuesKey] = ProfileStorageCodec.encodeIntMap(values)
             if (gpuValue == null) preferences.remove(lastGpuValueKey) else preferences[lastGpuValueKey] = gpuValue.toString()
             if (lastAppliedProfileId == null) preferences.remove(lastAppliedDisplayProfileKey)
@@ -335,8 +373,10 @@ class ProfileStorage(private val context: Context) {
         gpuValue: Int?,
         gpuKnown: Boolean = gpuValue != null,
         effectiveProfileState: EffectiveProfileState? = null,
+        controls: ProfileControls = ProfileControls(),
     ) {
         context.dataStore.edit { preferences ->
+            preferences[sleepRestoreControlsKey] = ProfileStorageCodec.encodeControls(controls)
             preferences[sleepRestoreValuesKey] = ProfileStorageCodec.encodeIntMap(values)
             if (gpuValue == null) preferences.remove(sleepRestoreGpuValueKey) else preferences[sleepRestoreGpuValueKey] = gpuValue.toString()
             preferences[sleepRestoreGpuKnownKey] = gpuKnown
@@ -353,6 +393,7 @@ class ProfileStorage(private val context: Context) {
             preferences.remove(sleepRestoreGpuValueKey)
             preferences.remove(sleepRestoreGpuKnownKey)
             preferences.remove(sleepRestoreEffectiveProfileKey)
+            preferences.remove(sleepRestoreControlsKey)
         }
     }
 

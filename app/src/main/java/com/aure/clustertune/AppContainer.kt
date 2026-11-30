@@ -2,6 +2,7 @@ package com.aure.clustertune
 
 import android.content.Context
 import android.util.Log
+import com.aure.clustertune.api.ExternalApiChanges
 import com.aure.clustertune.data.BundledProfileProvider
 import com.aure.clustertune.data.CpuPolicyDetector
 import com.aure.clustertune.data.GpuPolicyDetector
@@ -21,7 +22,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class AppContainer(context: Context) : AutoCloseable {
-    private val appContext = context.applicationContext
+    internal val appContext: Context = context.applicationContext
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
         Log.e("AppContainer", "Settings observer stopped", error)
     })
@@ -42,6 +43,10 @@ class AppContainer(context: Context) : AutoCloseable {
         ProfileStorage(appContext)
     }
 
+    val appAccess: com.aure.clustertune.api.AppAccessStore by lazy {
+        com.aure.clustertune.api.AppAccessStore(appContext)
+    }
+
     /** Shared so mutating Auto Tune and the read-only HUD use one privileged-host lease. */
     val hostClient: ClusterTuneHostClient by lazy {
         ClusterTuneHostClient(appContext, privilegedExecutionResolver)
@@ -60,6 +65,7 @@ class AppContainer(context: Context) : AutoCloseable {
             profileStorage = profileStorage,
             settingsStorage = settingsStorage,
             hostClient = hostClient,
+            onHardwareStateChanged = ExternalApiChanges::notifyState,
         )
     }
 
@@ -69,6 +75,7 @@ class AppContainer(context: Context) : AutoCloseable {
     override fun close() { appScope.cancel() }
 
     init {
+        ExternalApiChanges.install(appContext)
         appScope.launch {
             settingsStorage.settings.retryTransientReads { error ->
                 Log.w("AppContainer", "Retrying settings read", error)

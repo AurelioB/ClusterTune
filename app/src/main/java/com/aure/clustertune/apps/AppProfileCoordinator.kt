@@ -282,6 +282,11 @@ class AppProfileCoordinator(
                 assignments = visibleAssignments,
                 referencedProfiles = input.configuration.assignments.storedProfiles
                     .filter { it.id in relevantProfileIds },
+                governorOwnerPackageName = plan.foregroundPackageName.takeIf {
+                    visibleAssignments.any { it.customControls.cpuGovernors.isNotEmpty() || it.customControls.gpuGovernor != null } ||
+                        input.configuration.assignments.storedProfiles.any { it.id in relevantProfileIds &&
+                            (it.controls.cpuGovernors.isNotEmpty() || it.controls.gpuGovernor != null) }
+                },
             )
             if (!appOverrideActive || lastAppliedSignature != signature) {
                 applyVisibleProfiles(visibleAssignments, signature, input.visibleApps)
@@ -633,7 +638,7 @@ class AppProfileCoordinator(
         snapshot: VisibleAppSnapshot,
     ) {
         if (terminated || !isCoordinatorCurrent()) return
-        repository.applyVisibleAppProfilesTemporarily(assignments)
+        repository.applyVisibleAppProfilesTemporarily(assignments, signature.governorOwnerPackageName)
             .onSuccess { applied ->
                 if (terminated || !isCoordinatorCurrent()) return@onSuccess
                 val source = if (applied.isCombined) EffectiveProfileSource.COMBINED else EffectiveProfileSource.APP
@@ -723,6 +728,7 @@ class AppProfileCoordinator(
     private data class AppTargetSignature(
         val assignments: List<AppProfileAssignment>,
         val referencedProfiles: List<PerformanceProfile>,
+        val governorOwnerPackageName: String? = null,
     )
 
     private data class AutoTuneSignature(

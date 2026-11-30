@@ -54,14 +54,18 @@ object ProfileStateResolver {
             policies = state.policies,
             gpuPolicy = state.gpuPolicy,
             gpuValue = state.currentGpuMaxFrequencyHz,
+            controls = state.currentControls,
         )
         val activeProfile = resolveProfileForValues(
             values = state.actualValues,
-            profiles = displayProfiles,
+            // Equal ceilings do not make a legacy profile equivalent to an applied range/governor override.
+            profiles = displayProfiles.filter { it.controls == state.appliedControls },
             preferredId = state.selectedProfileId,
             policies = state.policies,
             gpuPolicy = state.gpuPolicy,
             gpuValue = state.actualGpuMaxFrequencyHz,
+            controls = state.actualControls,
+            configuredControls = false,
         )
         // CPU policies are the required execution domain. GPU tuning is an
         // optional additional domain and must not make an otherwise unusable
@@ -111,6 +115,8 @@ object ProfileStateResolver {
         policies: List<CpuPolicyInfo> = emptyList(),
         gpuPolicy: GpuPolicyInfo? = null,
         gpuValue: Int? = null,
+        controls: ProfileControls? = null,
+        configuredControls: Boolean = true,
     ): Boolean {
         val policiesById = policies.associateBy { it.id }
         val cpuMatches = profile.maxFrequencies.isNotEmpty() && profile.maxFrequencies.all { (policyId, value) ->
@@ -128,7 +134,12 @@ object ProfileStateResolver {
             gpuValue == null -> false
             else -> isGpuValueSatisfied(gpuPolicy, profile.gpuMaxFrequencyHz, gpuValue)
         }
-        return cpuMatches && gpuMatches
+        val controlsMatch = when {
+            controls == null -> profile.controls.isEmpty
+            configuredControls -> profile.controls == controls
+            else -> profile.controls.isSatisfiedBy(controls)
+        }
+        return cpuMatches && gpuMatches && controlsMatch
     }
 
     fun isGpuValueSatisfied(policy: GpuPolicyInfo, requestedValue: Int, actualValue: Int): Boolean {
@@ -154,9 +165,9 @@ object ProfileStateResolver {
 
     fun preferredProfileForCurrentValues(state: TunerState): PerformanceProfile? {
         return state.displayProfiles.firstOrNull { profile ->
-            profile.id == state.selectedDisplayProfileId && matchesProfile(state.currentValues, profile, state.policies, state.gpuPolicy, state.currentGpuMaxFrequencyHz)
+            profile.id == state.selectedDisplayProfileId && matchesProfile(state.currentValues, profile, state.policies, state.gpuPolicy, state.currentGpuMaxFrequencyHz, state.currentControls)
         } ?: state.displayProfiles.firstOrNull { profile ->
-            matchesProfile(state.currentValues, profile, state.policies, state.gpuPolicy, state.currentGpuMaxFrequencyHz)
+            matchesProfile(state.currentValues, profile, state.policies, state.gpuPolicy, state.currentGpuMaxFrequencyHz, state.currentControls)
         }
     }
 
@@ -180,12 +191,14 @@ object ProfileStateResolver {
         policies: List<CpuPolicyInfo>,
         gpuPolicy: GpuPolicyInfo? = null,
         gpuValue: Int? = null,
+        controls: ProfileControls? = null,
+        configuredControls: Boolean = true,
     ): PerformanceProfile? {
         if (values.isEmpty()) return null
         val preferred = preferredId?.let { id -> profiles.firstOrNull { it.id == id } }
-        if (preferred != null && matchesProfile(values, preferred, policies, gpuPolicy, gpuValue)) {
+        if (preferred != null && matchesProfile(values, preferred, policies, gpuPolicy, gpuValue, controls, configuredControls)) {
             return preferred
         }
-        return profiles.firstOrNull { matchesProfile(values, it, policies, gpuPolicy, gpuValue) }
+        return profiles.firstOrNull { matchesProfile(values, it, policies, gpuPolicy, gpuValue, controls, configuredControls) }
     }
 }

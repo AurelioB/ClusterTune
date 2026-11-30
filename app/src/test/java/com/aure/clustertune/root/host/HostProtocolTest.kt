@@ -449,6 +449,22 @@ class HostProtocolTest {
         try { assertTrue(RealHostFilesystem(shellPath = "/bin/sh").mutate(listOf(HostMutation.Write(file.absolutePath, "123")))); assertEquals("123", file.readText().trim()) } finally { file.delete() }
     }
 
+    @Test fun `shell batch writes and reads back a governor name`() {
+        val file = kotlin.io.path.createTempFile("ct-host", ".governor").toFile()
+        try {
+            assertTrue(RealHostFilesystem(shellPath = "/bin/sh").mutate(listOf(HostMutation.WriteName(file.absolutePath, "schedutil"))))
+            assertEquals("schedutil", file.readText().trim())
+        } finally { file.delete() }
+    }
+
+    @Test fun `unsafe governor names are rejected before filesystem access`() {
+        listOf("walt;reboot", "a b", "", "x".repeat(65), "\$(id)").forEach { value ->
+            val fs = RealHostFilesystem()
+            assertFalse(value, fs.mutate(listOf(HostMutation.WriteName("/proc/does-not-exist", value))))
+            assertEquals(value, "invalid name value", fs.lastMutationError())
+        }
+    }
+
     @Test fun `shell candidates stop at first success and report failure`() {
         val fs = RealHostFilesystem(shellPath = "/bin/sh"); val file = kotlin.io.path.createTempFile("ct-host", ".value").toFile()
         try { assertTrue(fs.mutate(listOf(HostMutation.WriteCandidatesNoReadback(file.absolutePath, listOf("200", "300"))))); assertEquals("200", file.readText().trim()); assertFalse(fs.mutate(listOf(HostMutation.WriteCandidatesNoReadback("/proc/does-not-exist", listOf("200"))))) } finally { file.delete() }

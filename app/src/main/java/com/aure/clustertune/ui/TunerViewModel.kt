@@ -4,6 +4,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.aure.clustertune.api.ADB_LABEL
+import com.aure.clustertune.api.ADB_PACKAGE
+import com.aure.clustertune.api.AccessDecision
+import com.aure.clustertune.api.AppAccessStore
 import com.aure.clustertune.autotune.AdaptiveTuneRuntime
 import com.aure.clustertune.data.InstalledAppRepository
 import com.aure.clustertune.data.PerformanceRepository
@@ -12,6 +16,9 @@ import com.aure.clustertune.model.AppColorSource
 import com.aure.clustertune.model.AppProfileAssignment
 import com.aure.clustertune.model.AppSettings
 import com.aure.clustertune.model.InstalledAppInfo
+import com.aure.clustertune.model.AppAccessItem
+import com.aure.clustertune.model.HistoryEventType
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.PerformanceProfile
 import com.aure.clustertune.model.ProfileStateResolver
 import com.aure.clustertune.model.ProfileSource
@@ -23,6 +30,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import java.util.concurrent.atomic.AtomicLong
@@ -32,6 +41,7 @@ class TunerViewModel(
     private val settingsStorage: SettingsStorage,
     private val privilegedExecutionResolver: PrivilegedExecutionResolver,
     private val installedAppRepository: InstalledAppRepository,
+    private val appAccessStore: AppAccessStore,
 ) : ViewModel() {
 
     private val edits = MutableStateFlow<Map<Int, Int>>(emptyMap())
@@ -106,6 +116,48 @@ class TunerViewModel(
         initialValue = emptyList(),
     )
 
+    /** ADB first (listed before it ever asks, so it can be allowed in advance), then the apps that asked. */
+    val appAccess: StateFlow<List<AppAccessItem>> = appAccessStore.entries
+        .map { entries ->
+            val adb = entries.firstOrNull { it.packageName == ADB_PACKAGE }
+            val adbItem = AppAccessItem(
+                packageName = ADB_PACKAGE,
+                label = ADB_LABEL,
+                icon = null,
+                allowed = adb?.decision == AccessDecision.ALLOWED,
+                lastUsedAtMillis = adb?.lastUsedAtMillis,
+                isAdb = true,
+                decided = adb != null,
+            )
+            listOf(adbItem) + entries.filter { it.packageName != ADB_PACKAGE }.map { entry ->
+                AppAccessItem(
+                    packageName = entry.packageName,
+                    label = entry.label,
+                    icon = installedAppRepository.loadIcon(entry.packageName),
+                    allowed = entry.decision == AccessDecision.ALLOWED,
+                    lastUsedAtMillis = entry.lastUsedAtMillis,
+                )
+            }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun setAppAccess(item: AppAccessItem, allowed: Boolean) {
+        viewModelScope.launch {
+            appAccessStore.decide(item.packageName, item.label, if (allowed) AccessDecision.ALLOWED else AccessDecision.DENIED)
+            repository.historyLogger.record(HistoryEventType.SERVICE, if (allowed) "App access allowed" else "App access denied",
+                "${item.label} (${item.packageName})")
+        }
+    }
+
+    /** Forgets the app: it is asked again next time, and its existing plugin actions stop working. */
+    fun removeAppAccess(item: AppAccessItem) {
+        viewModelScope.launch {
+            appAccessStore.remove(item.packageName)
+            repository.historyLogger.record(HistoryEventType.SERVICE, "App access removed", "${item.label} (${item.packageName})")
+        }
+    }
+
     val recentActiveApps: StateFlow<List<InstalledAppInfo>> = recentApps.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -136,6 +188,7 @@ class TunerViewModel(
                     selectedValues = profile.maxFrequencies,
                     gpuPolicy = snapshot.gpuPolicy,
                     selectedGpuMaxFrequencyHz = profile.gpuMaxFrequencyHz,
+                    controls = profile.controls,
                     isReset = profile.id == ProfileStateResolver.STOCK_PROFILE_ID,
                     appliedDisplayProfileId = profile.id,
                     manualRequestToken = manualRequestToken,
@@ -197,6 +250,7 @@ class TunerViewModel(
                 selectedValues = state.currentValues,
                 gpuPolicy = state.gpuPolicy,
                 selectedGpuMaxFrequencyHz = state.currentGpuMaxFrequencyHz,
+                controls = state.currentControls,
                 isReset = appliedProfile?.id == ProfileStateResolver.STOCK_PROFILE_ID,
                 appliedDisplayProfileId = appliedProfile?.id ?: ProfileStateResolver.MANUAL_PROFILE_ID,
                 manualRequestToken = manualRequestToken,
@@ -242,7 +296,7 @@ class TunerViewModel(
                 transientError.value = "Profile name already exists"
                 return@launch
             }
-            repository.createUserProfile(trimmedName, state.currentValues, state.currentGpuMaxFrequencyHz)
+            repository.createUserProfile(trimmedName, state.currentValues, state.currentGpuMaxFrequencyHz, state.currentControls)
             transientMessage.value = "Saved profile \"$trimmedName\""
             transientError.value = null
         }
@@ -259,7 +313,7 @@ class TunerViewModel(
                 transientError.value = "Profile name already exists"
                 return@launch
             }
-            repository.updateProfile(profileId, trimmedName, state.currentValues, state.currentGpuMaxFrequencyHz)
+            repository.updateProfile(profileId, trimmedName, state.currentValues, state.currentGpuMaxFrequencyHz, state.currentControls)
             transientMessage.value = "Updated profile \"$trimmedName\""
             transientError.value = null
         }
@@ -280,6 +334,7 @@ class TunerViewModel(
         customMaxFrequencies: Map<Int, Int> = emptyMap(),
         customGpuMaxFrequencyHz: Int? = null,
         autoTuneTargetFps: Int? = null,
+        customControls: ProfileControls = ProfileControls(),
     ) {
         viewModelScope.launch {
             repository.saveAppProfileAssignment(
@@ -290,6 +345,7 @@ class TunerViewModel(
                     customMaxFrequencies = customMaxFrequencies,
                     customGpuMaxFrequencyHz = customGpuMaxFrequencyHz,
                     autoTuneTargetFps = autoTuneTargetFps,
+                    customControls = customControls,
                 ),
             )
             transientMessage.value = "Saved app profile for $appLabel"
@@ -304,6 +360,7 @@ class TunerViewModel(
         customMaxFrequencies: Map<Int, Int> = emptyMap(),
         customGpuMaxFrequencyHz: Int? = null,
         autoTuneTargetFps: Int? = null,
+        customControls: ProfileControls = ProfileControls(),
     ) {
         repository.saveAppProfileAssignment(
             AppProfileAssignment(
@@ -313,6 +370,7 @@ class TunerViewModel(
                 customMaxFrequencies = customMaxFrequencies,
                 customGpuMaxFrequencyHz = customGpuMaxFrequencyHz,
                 autoTuneTargetFps = autoTuneTargetFps,
+                customControls = customControls,
             ),
         )
     }
@@ -544,6 +602,7 @@ class TunerViewModel(
             settingsStorage: SettingsStorage,
             privilegedExecutionResolver: PrivilegedExecutionResolver,
             installedAppRepository: InstalledAppRepository,
+            appAccessStore: AppAccessStore,
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -553,6 +612,7 @@ class TunerViewModel(
                         settingsStorage,
                         privilegedExecutionResolver,
                         installedAppRepository,
+                        appAccessStore,
                     ) as T
                 }
             }

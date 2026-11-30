@@ -3,6 +3,7 @@ package com.aure.clustertune.data
 import android.util.Log
 import com.aure.clustertune.apps.CombinedAppProfileResolver
 import com.aure.clustertune.apps.VisibleAppProfileTarget
+import com.aure.clustertune.apps.inheritNormalControls
 import com.aure.clustertune.autotune.AdaptiveCpuPolicy
 import com.aure.clustertune.autotune.AdaptiveFrameMetrics
 import com.aure.clustertune.autotune.AdaptiveFrequencyCeilings
@@ -20,6 +21,8 @@ import com.aure.clustertune.model.DEFAULT_PROFILE_SWITCH_HISTORY_LIMIT
 import com.aure.clustertune.model.GpuPolicyInfo
 import com.aure.clustertune.model.MAX_PROFILE_SWITCH_HISTORY_LIMIT
 import com.aure.clustertune.model.MIN_PROFILE_SWITCH_HISTORY_LIMIT
+import com.aure.clustertune.model.ProfileControls
+import com.aure.clustertune.model.validateProfileControls
 import com.aure.clustertune.model.PerformanceProfile
 import com.aure.clustertune.model.ProfileSwitchHistoryEntry
 import com.aure.clustertune.model.HistoryEventType
@@ -67,6 +70,7 @@ private data class StorageState(
     val appProfileAssignments: List<AppProfileAssignment>,
     val selectedProfileId: String?,
     val lastAppliedDisplayProfileId: String?,
+    val controls: ProfileControls = ProfileControls(),
 )
 
 private data class PartialStorageState(
@@ -76,9 +80,10 @@ private data class PartialStorageState(
     val lastValues: Map<Int, Int>,
     val lastGpuValue: Int?,
     val appProfileAssignments: List<AppProfileAssignment>,
+    val controls: ProfileControls = ProfileControls(),
 )
 
-internal data class ResolvedPerformanceTarget(val values: Map<Int, Int>, val profileId: String?, val isReset: Boolean, val gpuValue: Int? = null)
+internal data class ResolvedPerformanceTarget(val values: Map<Int, Int>, val profileId: String?, val isReset: Boolean, val gpuValue: Int? = null, val controls: ProfileControls = ProfileControls())
 
 private data class SleepRestoreApply(
     val result: Result<PerformanceRepository.ApplyOutcome>,
@@ -98,15 +103,24 @@ class PerformanceRepository(
     private val settingsStorage: SettingsStorage,
     private val gpuDetector: GpuPolicyDetector? = null,
     private val hostClient: ClusterTuneHostClient,
+    /** Called after every successful privileged apply, from any automatic or manual path. */
+    private val onHardwareStateChanged: () -> Unit = {},
 ) : AdaptiveTuneBackend {
     val historyLogger = HistoryLogger(profileStorage, settingsStorage)
 
     class SupersededManualApplyException : Exception("Manual apply superseded")
 
+    /** A caller-supplied precondition was false when the apply reached the process-wide lock. */
+    class ApplyPreconditionFailedException : Exception("Apply precondition no longer holds")
+
+    /** Last privileged-host snapshot failure, cleared by the next successful snapshot. */
+    @Volatile private var lastHostSnapshotError: String? = null
+
     companion object {
         @Volatile
         private var processCachedPolicies: List<CpuPolicyInfo> = emptyList()
         private val processApplyMutex = Mutex()
+        @Volatile private var processEffectiveControls = ProfileControls()
         private val manualRequestSequence = AtomicLong(0L)
 
         fun allocateManualRequestToken(): Long = manualRequestSequence.incrementAndGet()
@@ -122,6 +136,8 @@ class PerformanceRepository(
         val verificationPassed: Boolean,
         val commandOutput: String?,
         val actualGpuMaxFrequencyHz: Int? = null,
+        /** True only when this apply requested and completed normal-state persistence. */
+        val normalStatePersisted: Boolean = false,
     )
 
     data class AppProfileApplyOutcome(
@@ -173,8 +189,8 @@ class PerformanceRepository(
                 appProfileAssignments = appProfileAssignments,
             )
         }
-        val storageState = combine(storageBaseState, profileStorage.lastGpuValue) { storage, lastGpuValue ->
-            storage.copy(lastGpuValue = lastGpuValue)
+        val storageState = combine(storageBaseState, profileStorage.lastGpuValue, profileStorage.lastControls) { storage, lastGpuValue, controls ->
+            storage.copy(lastGpuValue = lastGpuValue, controls = controls)
         }
         val completeStorageState = combine(
             storageState,
@@ -190,6 +206,7 @@ class PerformanceRepository(
                 appProfileAssignments = partial.appProfileAssignments,
                 selectedProfileId = selectedProfileId,
                 lastAppliedDisplayProfileId = lastAppliedDisplayProfileId,
+                controls = partial.controls,
             )
         }
         return combine(
@@ -232,6 +249,7 @@ class PerformanceRepository(
                         if (stored != null) {
                             profile.copy(
                                 name = stored.name,
+                                controls = stored.controls,
                                 maxFrequencies = stored.maxFrequencies,
                                 // Bundled profiles historically omitted the
                                 // optional GPU field. For those profiles the
@@ -275,6 +293,7 @@ class PerformanceRepository(
                             // warm host usable while the resolver refreshes its
                             // selected-method state.
                             isPrivilegedHostAvailable = host != null,
+                            privilegedHostError = if (host == null) lastHostSnapshotError else null,
                             privilegedExecutionMethodId = hostClient.selectedMethodId,
                             policies = policies,
                             actualValues = actualValues,
@@ -282,6 +301,13 @@ class PerformanceRepository(
                             actualGpuMaxFrequencyHz = actualGpu,
                             currentGpuMaxFrequencyHz = currentGpu,
                             currentValues = mergeValues(policies, defaultValues, storage.lastValues),
+                            currentControls = storage.controls,
+                            appliedControls = processEffectiveControls,
+                            actualControls = ProfileControls(
+                                minFrequencies = policies.associate { it.id to it.minFreq },
+                                cpuGovernors = policies.mapNotNull { policy -> policy.currentGovernor?.let { policy.id to it } }.toMap(),
+                                gpuGovernor = gpuPolicy?.currentGovernor,
+                            ),
                             bundledProfiles = orderedRealProfiles.filter { it.source == ProfileSource.BUNDLED },
                             userProfiles = orderedRealProfiles.filter { it.source == ProfileSource.USER },
                             selectedProfileId = storage.selectedProfileId?.takeIf { id ->
@@ -330,6 +356,7 @@ class PerformanceRepository(
                     values = profileStorage.lastValues.first(),
                     gpuValue = profileStorage.lastGpuValue.first(),
                     gpuStockFallback = state.gpuPolicy?.observedMaxFrequencyHz,
+                    controls = profileStorage.lastControls.first(),
                 ) ?: error("Normal profile envelope is unavailable")
 
                 // A previous static or automatic app override must not become the new
@@ -350,6 +377,13 @@ class PerformanceRepository(
                     state.gpuPolicy == null || normalGpuTarget == null ||
                         isValidGpuValue(state.gpuPolicy, normalGpuTarget),
                 ) { "Invalid normal GPU policy value" }
+                if (processEffectiveControls != normalTarget.controls || !normalTarget.controls.isSatisfiedBy(state.actualControls)) {
+                    withContext(Dispatchers.IO) {
+                        hostClient.applyProfile(buildHostApplyRequest(state.policies, normalValues, normalTarget.isReset,
+                            state.gpuPolicy, normalGpuTarget, maximumsOnly = false, controls = normalTarget.controls)).getOrThrow()
+                    }
+                    processEffectiveControls = normalTarget.controls
+                }
                 val normalBaseline = buildHostApplyRequest(
                     policies = state.policies,
                     selectedValues = normalValues,
@@ -653,6 +687,7 @@ class PerformanceRepository(
         appliedDisplayProfileId: String?,
         manualRequestToken: Long? = null,
         onHardwareApplied: (suspend (ApplyOutcome) -> Unit)? = null,
+        controls: ProfileControls = ProfileControls(),
     ): Result<ApplyOutcome> {
         return applyValuesInternal(
             policies = policies,
@@ -664,6 +699,7 @@ class PerformanceRepository(
             selectedGpuMaxFrequencyHz = null,
             manualRequestToken = manualRequestToken,
             onHardwareApplied = onHardwareApplied,
+            controls = controls,
         )
     }
 
@@ -676,6 +712,8 @@ class PerformanceRepository(
         appliedDisplayProfileId: String?,
         manualRequestToken: Long? = null,
         onHardwareApplied: (suspend (ApplyOutcome) -> Unit)? = null,
+        controls: ProfileControls = ProfileControls(),
+        precondition: (suspend () -> Boolean)? = null,
     ): Result<ApplyOutcome> = applyValuesInternal(
         policies = policies,
         selectedValues = selectedValues,
@@ -686,6 +724,8 @@ class PerformanceRepository(
         selectedGpuMaxFrequencyHz = selectedGpuMaxFrequencyHz,
         manualRequestToken = manualRequestToken,
         onHardwareApplied = onHardwareApplied,
+        controls = controls,
+        precondition = precondition,
     )
 
     private fun clientSnapshotOrThrow() = hostClient.readSnapshot()
@@ -701,13 +741,20 @@ class PerformanceRepository(
         selectedGpuMaxFrequencyHz: Int? = null,
         manualRequestToken: Long? = null,
         onHardwareApplied: (suspend (ApplyOutcome) -> Unit)? = null,
+        controls: ProfileControls = ProfileControls(),
+        precondition: (suspend () -> Boolean)? = null,
     ): Result<ApplyOutcome> {
         AdaptiveTuneRuntime.invalidate("A fixed profile superseded Auto Tune")
         return processApplyMutex.withLock {
             if (manualRequestToken != null && !isLatestManualRequest(manualRequestToken)) {
                 return@withLock Result.failure(SupersededManualApplyException())
             }
-            applyValuesLocked(policies, selectedValues, isReset, appliedDisplayProfileId, persistNormalState, allowObservedMaxValues, gpuPolicy, selectedGpuMaxFrequencyHz, manualRequestToken, onHardwareApplied)
+            // Evaluated under the same lock as the write, so no other apply can change
+            // the state the caller is conditioning on between this check and the host call.
+            if (precondition != null && !precondition()) {
+                return@withLock Result.failure(ApplyPreconditionFailedException())
+            }
+            applyValuesLocked(policies, selectedValues, isReset, appliedDisplayProfileId, persistNormalState, allowObservedMaxValues, gpuPolicy, selectedGpuMaxFrequencyHz, manualRequestToken, onHardwareApplied, controls = controls)
         }
     }
 
@@ -723,6 +770,7 @@ class PerformanceRepository(
         manualRequestToken: Long? = null,
         onHardwareApplied: (suspend (ApplyOutcome) -> Unit)? = null,
         maximumsOnly: Boolean = false,
+        controls: ProfileControls = ProfileControls(),
     ): Result<ApplyOutcome> {
         // A persisted GPU value can outlive GPU support (for example after
         // importing a profile on a CPU-only device). Never let that stale
@@ -736,6 +784,8 @@ class PerformanceRepository(
             !isValidGpuValue(gpuPolicy, effectiveGpuTarget)) {
             return Result.failure(IllegalArgumentException("Invalid GPU policy value"))
         }
+        runCatching { validateProfileControls(controls, policies, filtered, gpuPolicy) }
+            .exceptionOrNull()?.let { return Result.failure(it) }
         // A newer manual request may have arrived while this request was
         // validating its inputs under the process-wide mutex. Recheck before
         // entering the host call so stale requests never start a Binder
@@ -754,6 +804,7 @@ class PerformanceRepository(
                         gpuPolicy = gpuPolicy,
                         selectedGpuMaxFrequencyHz = effectiveGpuTarget,
                         maximumsOnly = maximumsOnly,
+                        controls = controls,
                     ),
                 ).getOrThrow()
                 val actual = appliedState.cpuMax.mapIndexed { index, value -> policies[index].id to value.toIntChecked() }.toMap()
@@ -762,19 +813,22 @@ class PerformanceRepository(
             } }
             val outcome = hostResult.getOrElse {
                 historyLogger.failure("profile-apply", "Profile could not be applied", it,
-                    "Target: ${appliedDisplayProfileId ?: "custom"}; CPU kHz: $filtered; GPU Hz: $effectiveGpuTarget")
+                    "Target: ${appliedDisplayProfileId ?: "custom"}; CPU kHz: $filtered; GPU Hz: $effectiveGpuTarget; Controls: $controls")
                 return Result.failure(it)
             }
             historyLogger.recovered("profile-apply")
+            if (!maximumsOnly) processEffectiveControls = controls
             refreshLiveValues()
+            onHardwareStateChanged()
             if (manualRequestToken == null || isLatestManualRequest(manualRequestToken)) {
                 onHardwareApplied?.invoke(outcome)
             }
+            var persisted = false
             if (persistNormalState) {
                 if (manualRequestToken != null && !isLatestManualRequest(manualRequestToken)) {
                     return Result.failure(SupersededManualApplyException())
                 }
-                runCatching {
+                persisted = runCatching {
                     profileStorage.persistNormalProfileState(
                         policies.associate { it.id to filtered.getValue(it.id) },
                         appliedDisplayProfileId,
@@ -782,12 +836,13 @@ class PerformanceRepository(
                         appliedDisplayProfileId?.takeUnless {
                             it == ProfileStateResolver.STOCK_PROFILE_ID || it == ProfileStateResolver.MANUAL_PROFILE_ID
                         },
+                        controls = controls,
                     )
                 }.onFailure { error ->
                     Log.e("PerformanceRepository", "Hardware apply succeeded but persistence failed", error)
-                }
+                }.isSuccess
             }
-            Result.success(outcome)
+            Result.success(outcome.copy(normalStatePersisted = persisted))
         }
     }
 
@@ -798,6 +853,7 @@ class PerformanceRepository(
         gpuPolicy: GpuPolicyInfo?,
         selectedGpuMaxFrequencyHz: Int?,
         maximumsOnly: Boolean,
+        controls: ProfileControls = ProfileControls(),
     ) = ApplyRequest(
         cpuMax = policies.map { selectedValues.getValue(it.id).toLong() },
         gpuMax = selectedGpuMaxFrequencyHz?.toLong(),
@@ -812,6 +868,9 @@ class PerformanceRepository(
             } == true
         }?.toLong(),
         maximumsOnly = maximumsOnly,
+        cpuMin = policies.map { controls.minFrequencies[it.id]?.toLong() },
+        cpuGovernors = policies.map { controls.cpuGovernors[it.id] },
+        gpuGovernor = controls.gpuGovernor,
     )
 
     private suspend fun readHostSnapshot(): Triple<List<CpuPolicyInfo>, HostState, GpuPolicyInfo?>? {
@@ -858,6 +917,9 @@ class PerformanceRepository(
                     scalingMinPath = domain.minPath,
                     hardwareMinFreq = minimumCandidates.first(),
                     minimumCandidates = minimumCandidates,
+                    governorPath = domain.governorPath,
+                    availableGovernors = domain.availableGovernors,
+                    currentGovernor = state.cpuGovernors.getOrNull(index),
                 )
             }
             val gpu = capabilities.gpu?.let { domain ->
@@ -891,10 +953,15 @@ class PerformanceRepository(
                     observedMaxFrequencyHz = observedMax,
                     supportedFrequenciesHz = supported,
                     hardwareMinFrequencyHz = domain.observedMin.takeIf { it > 0 }?.toIntChecked(),
+                    governorPath = domain.governorPath,
+                    availableGovernors = domain.availableGovernors,
+                    currentGovernor = state.gpuGovernor,
                 )
             }
             Triple(policies, state, gpu)
-        }.getOrNull()
+        }.onSuccess { lastHostSnapshotError = null }
+            .onFailure { lastHostSnapshotError = it.message ?: it.javaClass.simpleName }
+            .getOrNull()
     }
 
 
@@ -929,10 +996,11 @@ class PerformanceRepository(
                         currentGpu,
                         gpuKnown = gpuPolicy != null && currentGpu != null,
                         effectiveProfileState = profileStorage.effectiveProfileState.first(),
+                        controls = processEffectiveControls,
                     )
                 }
                 val sleepGpuTarget = if (currentGpu == null) null else sleepProfile.gpuMaxFrequencyHz
-                applyValuesLocked(state.policies, sleepProfile.maxFrequencies, sleepProfile.id == ProfileStateResolver.STOCK_PROFILE_ID, sleepProfile.id, false, gpuPolicy = gpuPolicy, selectedGpuMaxFrequencyHz = sleepGpuTarget) to sleepProfile
+                applyValuesLocked(state.policies, sleepProfile.maxFrequencies, sleepProfile.id == ProfileStateResolver.STOCK_PROFILE_ID, sleepProfile.id, false, gpuPolicy = gpuPolicy, selectedGpuMaxFrequencyHz = sleepGpuTarget, controls = sleepProfile.controls) to sleepProfile
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1002,6 +1070,7 @@ class PerformanceRepository(
                 allowObservedMaxValues = allowsObservedMaxValues(target, policies),
                 gpuPolicy = state.gpuPolicy,
                 selectedGpuMaxFrequencyHz = restoreGpu,
+                controls = profileStorage.sleepRestoreControls.first(),
             )
                 .onSuccess { profileStorage.clearSleepRestoreState() }
             SleepRestoreApply(result, target.profileId, restoreEffectiveState)
@@ -1056,6 +1125,7 @@ class PerformanceRepository(
                 persistedValues,
                 profileStorage.lastGpuValue.first(),
                 gpuStockFallback = state.gpuPolicy?.observedMaxFrequencyHz,
+                controls = profileStorage.lastControls.first(),
             ) ?: return@withLock Result.failure(IllegalStateException("No valid stored values to apply"))
             if (target.profileId == ProfileStateResolver.STOCK_PROFILE_ID) {
                 // Stock is already the device baseline; still refresh the
@@ -1083,6 +1153,7 @@ class PerformanceRepository(
                 allowObservedMaxValues = allowsObservedMaxValues(target, policies),
                 gpuPolicy = state.gpuPolicy,
                 selectedGpuMaxFrequencyHz = target.gpuValue,
+                controls = target.controls,
             )
         }
         if (result.isSuccess) {
@@ -1132,6 +1203,7 @@ class PerformanceRepository(
             selectedGpuMaxFrequencyHz = nextProfile.gpuMaxFrequencyHz,
             isReset = nextProfile.id == ProfileStateResolver.STOCK_PROFILE_ID,
             appliedDisplayProfileId = nextProfile.id,
+            controls = nextProfile.controls,
         ).map {
             selectProfile(nextProfile.id.takeUnless { id -> id == ProfileStateResolver.STOCK_PROFILE_ID })
             logProfileSwitch(
@@ -1161,9 +1233,9 @@ class PerformanceRepository(
         )
     }
 
-    suspend fun createUserProfile(name: String, values: Map<Int, Int>, gpuMaxFrequencyHz: Int?) {
+    suspend fun createUserProfile(name: String, values: Map<Int, Int>, gpuMaxFrequencyHz: Int?, controls: ProfileControls = ProfileControls()) {
         val currentProfiles = realProfiles()
-        profileStorage.saveProfile(PerformanceProfile("user_${UUID.randomUUID()}", name, values, source = ProfileSource.USER, order = currentProfiles.size, gpuMaxFrequencyHz = gpuMaxFrequencyHz))
+        profileStorage.saveProfile(PerformanceProfile("user_${UUID.randomUUID()}", name, values, source = ProfileSource.USER, order = currentProfiles.size, gpuMaxFrequencyHz = gpuMaxFrequencyHz, controls = controls))
     }
 
     suspend fun exportProfilesJson(): String {
@@ -1194,7 +1266,7 @@ class PerformanceRepository(
                     profile.maxFrequencies.all { (policyId, frequency) ->
                         val policy = policyIds[policyId] ?: return@all false
                         frequency in policy.supportedFrequencies
-                    } && (profile.gpuMaxFrequencyHz == null || (gpuPolicy != null && profile.gpuMaxFrequencyHz.let { it in gpuPolicy.supportedFrequenciesHz || it == gpuPolicy.observedMaxFrequencyHz }))
+                    } && runCatching { validateProfileControls(profile.controls, state.policies, profile.maxFrequencies, gpuPolicy) }.isSuccess && (profile.gpuMaxFrequencyHz == null || (gpuPolicy != null && profile.gpuMaxFrequencyHz.let { it in gpuPolicy.supportedFrequenciesHz || it == gpuPolicy.observedMaxFrequencyHz }))
             }
 
         val merge = mergeImportedProfiles(
@@ -1225,10 +1297,10 @@ class PerformanceRepository(
         )
     }
 
-    suspend fun updateProfile(profileId: String, name: String, values: Map<Int, Int>, gpuMaxFrequencyHz: Int?) {
+    suspend fun updateProfile(profileId: String, name: String, values: Map<Int, Int>, gpuMaxFrequencyHz: Int?, controls: ProfileControls = ProfileControls()) {
         val existing = realProfiles().firstOrNull { it.id == profileId } ?: return
         if (existing.source == ProfileSource.BUNDLED) profileStorage.unmarkBundledProfileDeleted(profileId)
-        profileStorage.saveProfile(existing.copy(name = name, maxFrequencies = values, gpuMaxFrequencyHz = gpuMaxFrequencyHz))
+        profileStorage.saveProfile(existing.copy(name = name, maxFrequencies = values, gpuMaxFrequencyHz = gpuMaxFrequencyHz, controls = controls))
     }
 
     suspend fun deleteProfile(profileId: String) {
@@ -1247,8 +1319,9 @@ class PerformanceRepository(
         profileStorage.deleteAppProfileAssignmentsForProfile(profileId)
     }
 
-    suspend fun saveAppProfileAssignment(assignment: AppProfileAssignment) {
-        if (assignment.packageName.isBlank() || !assignment.hasValidTarget) return
+    /** Returns whether the assignment was stored; invalid or unresolvable targets are ignored. */
+    suspend fun saveAppProfileAssignment(assignment: AppProfileAssignment): Boolean {
+        if (assignment.packageName.isBlank() || !assignment.hasValidTarget) return false
         if (assignment.isAutoTune) {
             requireAutoTuneEnabled()
             profileStorage.saveAppProfileAssignment(
@@ -1256,10 +1329,11 @@ class PerformanceRepository(
                     appLabel = assignment.appLabel.ifBlank { assignment.packageName },
                     profileId = null,
                     customMaxFrequencies = emptyMap(),
+                    customControls = ProfileControls(),
                     customGpuMaxFrequencyHz = null,
                 ),
             )
-            return
+            return true
         }
         val state = observeState().first()
         if (assignment.isCustom) {
@@ -1269,8 +1343,9 @@ class PerformanceRepository(
             val validGpu = assignment.customGpuMaxFrequencyHz?.takeIf { value ->
                 state.gpuPolicy?.let { isValidGpuValue(it, value) } == true
             }
-            if (assignment.customGpuMaxFrequencyHz != null && validGpu == null) return
-            if (validValues.isEmpty() && validGpu == null) return
+            if (assignment.customGpuMaxFrequencyHz != null && validGpu == null) return false
+            if (validValues.isEmpty() && validGpu == null && assignment.customControls.isEmpty) return false
+            validateProfileControls(assignment.customControls, state.policies, validValues, state.gpuPolicy)
             profileStorage.saveAppProfileAssignment(
                 assignment.copy(
                     appLabel = assignment.appLabel.ifBlank { assignment.packageName },
@@ -1280,27 +1355,29 @@ class PerformanceRepository(
                     autoTuneTargetFps = null,
                 ),
             )
-            return
+            return true
         }
-        val profile = state.displayProfiles.firstOrNull { it.id == assignment.profileId } ?: return
+        val profile = state.displayProfiles.firstOrNull { it.id == assignment.profileId } ?: return false
         profileStorage.saveAppProfileAssignment(
             assignment.copy(
                 appLabel = assignment.appLabel.ifBlank { assignment.packageName },
                 profileId = profile.id,
                 customMaxFrequencies = emptyMap(),
+                customControls = ProfileControls(),
                 customGpuMaxFrequencyHz = null,
                 autoTuneTargetFps = null,
             ),
         )
+        return true
     }
 
-    suspend fun deleteAppProfileAssignment(packageName: String) {
+    suspend fun deleteAppProfileAssignment(packageName: String): Boolean =
         profileStorage.deleteAppProfileAssignment(packageName)
-    }
 
     /** Applies the least restrictive envelope requested by every assigned app currently visible. */
     suspend fun applyVisibleAppProfilesTemporarily(
         assignments: List<AppProfileAssignment>,
+        focusedPackageName: String? = null,
     ): Result<AppProfileApplyOutcome> {
         AdaptiveTuneRuntime.invalidate("A fixed app profile superseded Auto Tune")
         return processApplyMutex.withLock {
@@ -1331,6 +1408,7 @@ class PerformanceRepository(
                         profileName = "Custom",
                         cpuMaxFrequencies = cpu,
                         gpuMaxFrequencyHz = assignment.customGpuMaxFrequencyHz,
+                        controls = assignment.customControls,
                     )
                 } else {
                     val profile = state.displayProfiles.firstOrNull { it.id == assignment.profileId }
@@ -1347,10 +1425,11 @@ class PerformanceRepository(
                             observedGpu = state.gpuPolicy?.observedMaxFrequencyHz,
                             normalBaselineGpu = normalGpu,
                         ),
+                        controls = profile.controls,
                     )
                 }
             }
-            val combined = CombinedAppProfileResolver.resolve(targets, state.displayProfiles)
+            val combined = CombinedAppProfileResolver.resolve(targets, state.displayProfiles, focusedPackageName)
             val completeCpu = state.policies.associate { policy ->
                 val value = combined.cpuMaxFrequencies[policy.id] ?: normalCpu[policy.id]
                     ?: return@withLock Result.failure(IllegalStateException("Normal CPU baseline is unavailable"))
@@ -1381,6 +1460,8 @@ class PerformanceRepository(
                 },
                 gpuPolicy = state.gpuPolicy,
                 selectedGpuMaxFrequencyHz = gpuTarget,
+                // ensureNormalBaselineLocked has persisted the resolved normal controls.
+                controls = inheritNormalControls(combined.controls, profileStorage.lastControls.first(), completeCpu),
             )
             result.map { hardware ->
                 AppProfileApplyOutcome(
@@ -1406,7 +1487,7 @@ class PerformanceRepository(
             ensureNormalBaselineLocked(state)
             val id = profileStorage.lastAppliedDisplayProfileId.first()
             val values = profileStorage.lastValues.first()
-            val target = resolvePersistedTarget(state.policies, state.displayProfiles, id, values, profileStorage.lastGpuValue.first(), gpuStockFallback = state.gpuPolicy?.observedMaxFrequencyHz)
+            val target = resolvePersistedTarget(state.policies, state.displayProfiles, id, values, profileStorage.lastGpuValue.first(), gpuStockFallback = state.gpuPolicy?.observedMaxFrequencyHz, controls = profileStorage.lastControls.first())
                 ?: return@withLock Result.failure(IllegalStateException("No previous profile to restore"))
             val result = applyValuesLocked(
                 state.policies,
@@ -1417,6 +1498,7 @@ class PerformanceRepository(
                 allowObservedMaxValues = allowsObservedMaxValues(target, state.policies),
                 gpuPolicy = state.gpuPolicy,
                 selectedGpuMaxFrequencyHz = target.gpuValue,
+                controls = target.controls,
             )
             result.map { hardware ->
                 val profileId = target.profileId ?: ProfileStateResolver.MANUAL_PROFILE_ID
@@ -1472,6 +1554,7 @@ class PerformanceRepository(
     private suspend fun ensureNormalBaselineLocked(state: TunerState) {
         val values = profileStorage.lastValues.first()
         val storedGpu = profileStorage.lastGpuValue.first()
+        val storedControls = profileStorage.lastControls.first()
         val id = profileStorage.lastAppliedDisplayProfileId.first()
         val resolved = resolvePersistedTarget(
             policies = state.policies,
@@ -1480,6 +1563,7 @@ class PerformanceRepository(
             values = values,
             gpuValue = storedGpu,
             gpuStockFallback = state.gpuPolicy?.observedMaxFrequencyHz,
+            controls = storedControls,
         )
         if (resolved != null) {
             val safeGpu = when {
@@ -1487,8 +1571,8 @@ class PerformanceRepository(
                 resolved.gpuValue?.let { isValidGpuValue(state.gpuPolicy, it) } == true -> resolved.gpuValue
                 else -> state.gpuPolicy.observedMaxFrequencyHz
             }
-            if (resolved.values != values || resolved.profileId != id || safeGpu != storedGpu) {
-                profileStorage.persistNormalProfileState(resolved.values, resolved.profileId, safeGpu)
+            if (resolved.values != values || resolved.profileId != id || safeGpu != storedGpu || resolved.controls != storedControls) {
+                profileStorage.persistNormalProfileState(resolved.values, resolved.profileId, safeGpu, resolved.controls)
             }
             return
         }
@@ -1635,6 +1719,7 @@ internal fun mergeImportedProfiles(
             existing.copy(
                 name = importedProfile.name,
                 maxFrequencies = importedProfile.maxFrequencies,
+                controls = importedProfile.controls,
                 gpuMaxFrequencyHz = importedProfile.gpuMaxFrequencyHz,
                 source = ProfileSource.BUNDLED,
                 isEditable = true,
@@ -1645,6 +1730,7 @@ internal fun mergeImportedProfiles(
             existing?.copy(
                 name = importedProfile.name,
                 maxFrequencies = importedProfile.maxFrequencies,
+                controls = importedProfile.controls,
                 gpuMaxFrequencyHz = importedProfile.gpuMaxFrequencyHz,
                 source = ProfileSource.USER,
                 isEditable = true,
@@ -2032,6 +2118,7 @@ internal fun mergeCustomValues(
 internal fun resolvePersistedTarget(
     policies: List<CpuPolicyInfo>, profiles: List<PerformanceProfile>, profileId: String?, values: Map<Int, Int>, gpuValue: Int? = null,
     gpuStockFallback: Int? = null,
+    controls: ProfileControls = ProfileControls(),
 ): ResolvedPerformanceTarget? {
     val profile = profileId?.let { id -> profiles.firstOrNull { it.id == id } }
     fun normalized(source: Map<Int, Int>): Map<Int, Int> = policies.associate { it.id to source.getValue(it.id) }
@@ -2043,6 +2130,7 @@ internal fun resolvePersistedTarget(
                     values = normalized(it),
                     profileId = profile.id,
                     isReset = reset,
+                    controls = profile.controls,
                     // A null GPU field is unspecified for ordinary profiles;
                     // Stock may use the observed fallback when its ceiling is
                     // hidden from the selectable-frequency list.
@@ -2053,10 +2141,10 @@ internal fun resolvePersistedTarget(
     }
     if (profileId != null && profileId != ProfileStateResolver.MANUAL_PROFILE_ID) {
         if (!isCompleteValidValues(values, policies, true)) return null
-        return ResolvedPerformanceTarget(normalized(values), ProfileStateResolver.MANUAL_PROFILE_ID, false, gpuValue)
+        return ResolvedPerformanceTarget(normalized(values), ProfileStateResolver.MANUAL_PROFILE_ID, false, gpuValue, controls)
     }
     return values.takeIf { isCompleteValidValues(it, policies, true) }
-        ?.let { ResolvedPerformanceTarget(normalized(it), ProfileStateResolver.MANUAL_PROFILE_ID, false, gpuValue) }
+        ?.let { ResolvedPerformanceTarget(normalized(it), ProfileStateResolver.MANUAL_PROFILE_ID, false, gpuValue, controls) }
 }
 
 /**

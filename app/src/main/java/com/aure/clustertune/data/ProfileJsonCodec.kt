@@ -1,6 +1,7 @@
 package com.aure.clustertune.data
 
 import com.aure.clustertune.model.PerformanceProfile
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.ProfileSource
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -25,6 +26,7 @@ object ProfileJsonCodec {
                         name = profile.name,
                         maxFrequencies = profile.maxFrequencies.mapKeys { (policyId, _) -> policyId.toString() },
                         gpuMaxFrequencyHz = profile.gpuMaxFrequencyHz,
+                        controls = profile.controls,
                     )
                 },
             ),
@@ -46,6 +48,7 @@ object ProfileJsonCodec {
                     isEditable = true,
                     isDeletable = true,
                     gpuMaxFrequencyHz = profile.gpuMaxFrequencyHz?.takeIf { it > 0 },
+                    controls = profile.controls,
                 )
             }
         }.getOrDefault(emptyList())
@@ -53,7 +56,7 @@ object ProfileJsonCodec {
 
     @Serializable
     private data class ProfileShareFile(
-        val schemaVersion: Int = 2,
+        val schemaVersion: Int = 3,
         val socModel: String? = null,
         val profiles: List<ProfileShareProfile> = emptyList(),
     )
@@ -65,5 +68,6 @@ object ProfileJsonCodec {
         @SerialName("maxFrequencies")
         val maxFrequencies: Map<String, Int>,
         val gpuMaxFrequencyHz: Int? = null,
+        val controls: ProfileControls = ProfileControls(),
     )
 }

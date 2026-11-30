@@ -5,11 +5,16 @@ import com.aure.clustertune.autotune.AdaptiveTuneRuntimeState
 data class TunerState(
     val isLoading: Boolean = true,
     val isPrivilegedHostAvailable: Boolean = false,
+    /** Why the latest privileged-host snapshot failed; null while the host is available. */
+    val privilegedHostError: String? = null,
     val privilegedExecutionMethodId: String? = null,
     val policies: List<CpuPolicyInfo> = emptyList(),
     val gpuPolicy: GpuPolicyInfo? = null,
     val actualValues: Map<Int, Int> = emptyMap(),
     val currentValues: Map<Int, Int> = emptyMap(),
+    val currentControls: ProfileControls = ProfileControls(),
+    val actualControls: ProfileControls = ProfileControls(),
+    val appliedControls: ProfileControls = ProfileControls(),
     val actualGpuMaxFrequencyHz: Int? = null,
     val currentGpuMaxFrequencyHz: Int? = null,
     val bundledProfiles: List<PerformanceProfile> = emptyList(),

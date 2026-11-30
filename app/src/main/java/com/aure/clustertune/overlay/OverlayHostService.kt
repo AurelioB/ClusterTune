@@ -278,6 +278,7 @@ class OverlayHostService : LifecycleService(), ViewModelStoreOwner, SavedStateRe
                 settingsStorage = container.settingsStorage,
                 privilegedExecutionResolver = container.privilegedExecutionResolver,
                 installedAppRepository = container.installedAppRepository,
+                appAccessStore = container.appAccess,
             ),
         )[TunerViewModel::class.java]
     }
@@ -1085,6 +1086,7 @@ class OverlayHostService : LifecycleService(), ViewModelStoreOwner, SavedStateRe
                             assignmentProfile?.id,
                             customMaxFrequencies ?: emptyMap(),
                             state.currentGpuMaxFrequencyHz.takeIf { assignmentProfile == null },
+                            customControls = state.currentControls.takeIf { assignmentProfile == null } ?: com.aure.clustertune.model.ProfileControls(),
                         )
                         // The background coordinator is the sole app-profile
                         // writer. Saving the assignment wakes it immediately and

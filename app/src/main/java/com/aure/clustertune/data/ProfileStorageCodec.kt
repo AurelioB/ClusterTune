@@ -4,6 +4,7 @@ import com.aure.clustertune.model.AppProfileAssignment
 import com.aure.clustertune.model.PerformanceProfile
 import com.aure.clustertune.model.ProfileSwitchHistoryEntry
 import com.aure.clustertune.model.HistoryEventType
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.ProfileSource
 import com.aure.clustertune.model.EffectiveProfileSource
 import com.aure.clustertune.model.EffectiveProfileState
@@ -31,6 +32,7 @@ object ProfileStorageCodec {
                     isDeletable = profile.isDeletable,
                     maxFrequencies = profile.maxFrequencies.mapKeys { (policyId, _) -> policyId.toString() },
                     gpuMaxFrequencyHz = profile.gpuMaxFrequencyHz?.takeIf { it > 0 },
+                    controls = profile.controls,
                 )
             },
         )
@@ -52,10 +54,17 @@ object ProfileStorageCodec {
                     isEditable = profile.isEditable,
                     isDeletable = profile.isDeletable,
                     gpuMaxFrequencyHz = profile.gpuMaxFrequencyHz?.takeIf { it > 0 },
+                    controls = profile.controls,
                 )
             }
         }.getOrDefault(emptyList()).sortedBy { it.order }
     }
+
+    fun encodeControls(controls: ProfileControls): String = json.encodeToString(controls)
+
+    fun parseControls(raw: String?): ProfileControls = raw?.let {
+        runCatching { json.decodeFromString<ProfileControls>(it) }.getOrNull()
+    } ?: ProfileControls()
 
     fun encodeIntMap(values: Map<Int, Int>): String {
         return json.encodeToString<Map<String, Int>>(
@@ -125,6 +134,7 @@ object ProfileStorageCodec {
                         .mapKeys { (policyId, _) -> policyId.toString() },
                     customGpuMaxFrequencyHz = assignment.customGpuMaxFrequencyHz,
                     autoTuneTargetFps = assignment.autoTuneTargetFps,
+                    customControls = assignment.customControls,
                 )
             },
         )
@@ -141,7 +151,7 @@ object ProfileStorageCodec {
                         policyId.toIntOrNull()?.takeIf { frequency > 0 }?.let { it to frequency }
                     }.toMap()
                     val parsedCustomGpu = assignment.customGpuMaxFrequencyHz?.takeIf { it > 0 }
-                    val hasCustomTarget = parsedCustomValues.isNotEmpty() || parsedCustomGpu != null
+                    val hasCustomTarget = parsedCustomValues.isNotEmpty() || parsedCustomGpu != null || !assignment.customControls.isEmpty
                     val autoTuneTargetFps = assignment.autoTuneTargetFps
                         ?.takeIf { it > 0 }
                     // Normalize malformed mixed targets deterministically. Keep
@@ -158,7 +168,7 @@ object ProfileStorageCodec {
                         null
                     }
                     if (packageName.isBlank() ||
-                        (profileId == null && customValues.isEmpty() && customGpu == null && normalizedAutoTuneTargetFps == null)
+                        (profileId == null && customValues.isEmpty() && customGpu == null && assignment.customControls.isEmpty && normalizedAutoTuneTargetFps == null)
                     ) {
                         return@mapNotNull null
                     }
@@ -169,6 +179,7 @@ object ProfileStorageCodec {
                         customMaxFrequencies = customValues,
                         customGpuMaxFrequencyHz = customGpu,
                         autoTuneTargetFps = normalizedAutoTuneTargetFps,
+                        customControls = if (profileId == null && normalizedAutoTuneTargetFps == null) assignment.customControls else ProfileControls(),
                     )
                 }
                 .sortedBy { it.appLabel.lowercase() }
@@ -227,6 +238,7 @@ object ProfileStorageCodec {
         @SerialName("maxFrequencies")
         val maxFrequencies: Map<String, Int> = emptyMap(),
         val gpuMaxFrequencyHz: Int? = null,
+        val controls: ProfileControls = ProfileControls(),
     )
 
     @Serializable
@@ -237,6 +249,7 @@ object ProfileStorageCodec {
         val customMaxFrequencies: Map<String, Int> = emptyMap(),
         val customGpuMaxFrequencyHz: Int? = null,
         val autoTuneTargetFps: Int? = null,
+        val customControls: ProfileControls = ProfileControls(),
     )
 
     @Serializable

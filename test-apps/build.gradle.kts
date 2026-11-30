@@ -20,9 +20,21 @@ android {
                 resValue("string", "app_letter", letter)
             }
         }
+        // Separate test client UID for the external API permission boundary; never in app APKs.
+        create("api") {
+            dimension = "letter"
+            applicationIdSuffix = ".api"
+            resValue("string", "app_name", "ClusterTune API Test")
+            resValue("string", "app_letter", "API")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // The API probe uses the same public contract that client apps copy or depend on.
+    "apiImplementation"(project(":api-contract"))
 }

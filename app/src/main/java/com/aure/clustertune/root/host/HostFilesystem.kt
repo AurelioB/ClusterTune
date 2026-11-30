@@ -18,6 +18,7 @@ interface HostFilesystem {
             val ok = when (operation) {
                 is HostMutation.Chmod -> chmod(operation.path, operation.mode)
                 is HostMutation.Write -> write(operation.path, operation.value)
+                is HostMutation.WriteName -> write(operation.path, operation.value)
                 is HostMutation.WriteCandidatesNoReadback -> operation.candidates.any { write(operation.path, it) }
                 is HostMutation.WritePreferred -> {
                     fun accepted(value: String) = write(operation.path, value) && read(operation.path) == value
@@ -33,6 +34,8 @@ interface HostFilesystem {
 sealed interface HostMutation {
     data class Chmod(val path: String, val mode: Int) : HostMutation
     data class Write(val path: String, val value: String) : HostMutation
+    /** Writes a kernel token such as a governor name; restricted to [A-Za-z0-9_-], read back like [Write]. */
+    data class WriteName(val path: String, val value: String) : HostMutation
     /** Tries numeric candidates in order, accepting kernel write success without readback. */
     data class WriteCandidatesNoReadback(val path: String, val candidates: List<String>) : HostMutation
     /** Writes the preferred value, falling back when the kernel rejects it or readback differs. */
@@ -77,20 +80,28 @@ class RealHostFilesystem @JvmOverloads constructor(
                             .append(" 2>/dev/null; ")
                     }
 
-                    is HostMutation.Write -> {
-                        if (!operation.value.matches(Regex("[0-9]+"))) {
+                    is HostMutation.Write, is HostMutation.WriteName -> {
+                        val (path, value) = when (operation) {
+                            is HostMutation.Write -> operation.path to operation.value
+                            else -> (operation as HostMutation.WriteName).path to operation.value
+                        }
+                        if (operation is HostMutation.Write && !value.matches(Regex("[0-9]+"))) {
                             mutationError = "invalid numeric value"
                             return false
                         }
-                        val quotedPath = shellQuote(operation.path)
+                        if (operation is HostMutation.WriteName && !governorNamePattern.matches(value)) {
+                            mutationError = "invalid name value"
+                            return false
+                        }
+                        val quotedPath = shellQuote(path)
                         append("echo ")
-                            .append(shellQuote(operation.value))
+                            .append(shellQuote(value))
                             .append(" > ")
                             .append(quotedPath)
                             .append(" 2>/dev/null && [ \"\$(cat ")
                             .append(quotedPath)
                             .append(" 2>/dev/null)\" = ")
-                            .append(shellQuote(operation.value))
+                            .append(shellQuote(value))
                             .append(" ]; ")
                     }
 
@@ -232,6 +243,7 @@ class RealHostFilesystem @JvmOverloads constructor(
     private fun HostMutation.diagnosticPath(): String = when (this) {
         is HostMutation.Chmod -> path
         is HostMutation.Write -> path
+        is HostMutation.WriteName -> path
         is HostMutation.WriteCandidatesNoReadback -> path
         is HostMutation.WritePreferred -> path
     }
@@ -239,6 +251,7 @@ class RealHostFilesystem @JvmOverloads constructor(
     private fun HostMutation.diagnosticKind(): String = when (this) {
         is HostMutation.Chmod -> "chmod"
         is HostMutation.Write -> "write"
+        is HostMutation.WriteName -> "write-name"
         is HostMutation.WriteCandidatesNoReadback -> "write-candidates"
         is HostMutation.WritePreferred -> "write-preferred"
     }
@@ -424,6 +437,7 @@ class HostApplyEngine(private val fs: HostFilesystem) {
         request.gpuId?.let { require(capabilities.gpu?.id == it) { "GPU identity mismatch" } }
         request.gpuMaxPath?.let { require(capabilities.gpu?.maxPath == it) { "GPU path mismatch" } }
         val resolved = resolveHostMaximumTargets(capabilities, request)
+        validateHostProfileControls(capabilities, request, resolved.cpuSafetyCeilings)
         capabilities.cpus.forEachIndexed { index, cpu ->
             validateCpuTarget(cpu, resolved.cpuExpected[index], resolved.cpuStock[index])
         }
@@ -457,6 +471,7 @@ class HostApplyEngine(private val fs: HostFilesystem) {
             "maximum mutation intent does not match discovered domains"
         }
         val resolved = validateProfileTargets(capabilities, request)
+        require(request.cpuGovernors.all { it == null } && request.gpuGovernor == null) { "Governor requests require the governor ownership transaction" }
         val stabilizedStockCeiling = resolved.stabilizedStockCeiling
         val cpuStock = resolved.cpuStock
         val cpuStockCandidates = resolved.cpuStockCandidates
@@ -514,7 +529,7 @@ class HostApplyEngine(private val fs: HostFilesystem) {
         }
         val cpuNeedsMinRepair = originalMins.mapIndexed { index, value ->
             repairMinimums && capabilities.cpus[index].id !in managedCpuMinimums &&
-                (value <= 0 || value > safetyCeilings[index])
+                (request.cpuMin.getOrNull(index) != null || value <= 0 || value > safetyCeilings[index])
         }
         val gpuNeedsMinRepair = repairMinimums && expectedGpu != null && originalGpuMin != null &&
             (originalGpuMin <= 0 || originalGpuMin > (if (gpuStock) {
@@ -593,7 +608,7 @@ class HostApplyEngine(private val fs: HostFilesystem) {
                     maximumMutations += HostMutation.Chmod(cpu.minPath, writableMode(originalMinModes[index]))
                     maximumMutations += HostMutation.WriteCandidatesNoReadback(
                         cpu.minPath,
-                        cpu.minimumCandidates.filter { it > 0 && it <= safetyCeilings[index] }.distinct().sorted().map { it.toString() }
+                        (request.cpuMin.getOrNull(index)?.let { listOf(it) } ?: cpu.minimumCandidates.filter { it > 0 && it <= safetyCeilings[index] }).distinct().sorted().map { it.toString() }
                     )
                 }
                 if (shouldMutateMaximum) {
@@ -727,11 +742,14 @@ class HostApplyEngine(private val fs: HostFilesystem) {
                     journalBeforeMutation(cpu.minPath, originalMins[index], originalMinModes[index], false, cpu.maxPath)
                     reconcileMinimum(
                         path = cpu.minPath,
-                        candidates = cpu.minimumCandidates.filter { it > 0 && it <= safetyCeilings[index] }.distinct().sorted(),
+                        candidates = request.cpuMin.getOrNull(index)?.let { listOf(it) } ?: cpu.minimumCandidates.filter { it > 0 && it <= safetyCeilings[index] }.distinct().sorted(),
                         ceiling = safetyCeilings[index],
                         originalMode = originalMinModes[index],
                         domainId = cpu.id,
                     )
+                }
+                request.cpuMin.getOrNull(index)?.let { minimum ->
+                    check(fs.read(cpu.minPath)?.toLongOrNull()?.let { it >= minimum } == true) { "minimum verification failed for ${cpu.id}: expected at least $minimum" }
                 }
                 if (cpuNeedsMinRepair[index]) check(fs.mode(cpu.minPath) == writableMode(originalMinModes[index])) { "permission verification failed for ${cpu.id} minimum" }
             }
@@ -788,6 +806,7 @@ class HostApplyEngine(private val fs: HostFilesystem) {
             fun HostMutation.path(): String = when (this) {
                 is HostMutation.Chmod -> path
                 is HostMutation.Write -> path
+                is HostMutation.WriteName -> path
                 is HostMutation.WriteCandidatesNoReadback -> path
                 is HostMutation.WritePreferred -> path
             }

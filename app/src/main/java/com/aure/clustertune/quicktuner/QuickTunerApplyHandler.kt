@@ -4,6 +4,7 @@ import android.widget.Toast
 import com.aure.clustertune.data.PerformanceRepository
 import com.aure.clustertune.model.CpuPolicyInfo
 import com.aure.clustertune.model.GpuPolicyInfo
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.PerformanceProfile
 import com.aure.clustertune.model.ProfileStateResolver
 import com.aure.clustertune.model.TunerState
@@ -17,6 +18,7 @@ interface QuickTunerApplyRepository {
         isReset: Boolean,
         appliedDisplayProfileId: String?,
         onHardwareApplied: (suspend (PerformanceRepository.ApplyOutcome) -> Unit)? = null,
+        controls: ProfileControls = ProfileControls(),
     ): Result<PerformanceRepository.ApplyOutcome>
 
     suspend fun logProfileSwitch(profileId: String?, profileName: String, trigger: String)
@@ -33,6 +35,7 @@ class PerformanceQuickTunerApplyRepository(
         isReset: Boolean,
         appliedDisplayProfileId: String?,
         onHardwareApplied: (suspend (PerformanceRepository.ApplyOutcome) -> Unit)?,
+        controls: ProfileControls,
     ): Result<PerformanceRepository.ApplyOutcome> {
         return repository.applyValues(
             policies = policies,
@@ -42,6 +45,7 @@ class PerformanceQuickTunerApplyRepository(
             isReset = isReset,
             appliedDisplayProfileId = appliedDisplayProfileId,
             onHardwareApplied = onHardwareApplied,
+            controls = controls,
         )
     }
 
@@ -67,6 +71,7 @@ class QuickTunerApplyHandler(
             selectedValues = state.currentValues,
             gpuPolicy = state.gpuPolicy,
             selectedGpuMaxFrequencyHz = state.currentGpuMaxFrequencyHz,
+            controls = state.currentControls,
             isReset = appliedProfile?.id == ProfileStateResolver.STOCK_PROFILE_ID,
             appliedDisplayProfileId = profileId,
             onHardwareApplied = {
@@ -97,6 +102,7 @@ class QuickTunerApplyHandler(
             selectedValues = profile.maxFrequencies,
             gpuPolicy = state.gpuPolicy,
             selectedGpuMaxFrequencyHz = profile.gpuMaxFrequencyHz,
+            controls = profile.controls,
             isReset = profile.id == ProfileStateResolver.STOCK_PROFILE_ID,
             appliedDisplayProfileId = profile.id,
             onHardwareApplied = {

@@ -4,6 +4,7 @@ import com.aure.clustertune.data.PerformanceRepository
 import com.aure.clustertune.model.CpuPolicyInfo
 import com.aure.clustertune.model.GpuPolicyInfo
 import com.aure.clustertune.model.PerformanceProfile
+import com.aure.clustertune.model.ProfileControls
 import com.aure.clustertune.model.ProfileSource
 import com.aure.clustertune.model.ProfileStateResolver
 import com.aure.clustertune.model.TunerState
@@ -69,6 +70,19 @@ class QuickTunerApplyHandlerTest {
         )
         assertEquals(gpu, repository.gpuPolicy)
         assertEquals(600, repository.selectedGpuMaxFrequencyHz)
+    }
+
+    @Test
+    fun forwardsMinimumsAndGovernorsFromManualAndPickedProfiles() = runTest {
+        val controls = ProfileControls(mapOf(0 to 500_000), mapOf(0 to "schedutil"), "powersave")
+        val repository = FakeQuickTunerRepository()
+        val handler = QuickTunerApplyHandler(repository, { _, _ -> }, {})
+        val state = TunerState(policies = listOf(policy), currentValues = mapOf(0 to 1_000_000), currentControls = controls)
+        assertTrue(handler.applyCurrent(state).isSuccess)
+        assertEquals(controls, repository.controls)
+        val profile = PerformanceProfile("range", "Range", state.currentValues, ProfileSource.USER, controls = controls)
+        assertTrue(handler.applyProfile(state.copy(currentControls = ProfileControls()), profile).isSuccess)
+        assertEquals(controls, repository.controls)
     }
 
     @Test
@@ -160,6 +174,7 @@ class QuickTunerApplyHandlerTest {
         var loggedTrigger: String? = null
         var gpuPolicy: GpuPolicyInfo? = null
         var selectedGpuMaxFrequencyHz: Int? = null
+        var controls = ProfileControls()
 
         override suspend fun applyValues(
             policies: List<CpuPolicyInfo>,
@@ -169,12 +184,14 @@ class QuickTunerApplyHandlerTest {
             isReset: Boolean,
             appliedDisplayProfileId: String?,
             onHardwareApplied: (suspend (PerformanceRepository.ApplyOutcome) -> Unit)?,
+            controls: ProfileControls,
         ): Result<PerformanceRepository.ApplyOutcome> {
             this.appliedDisplayProfileId = appliedDisplayProfileId
             this.selectedProfileId = appliedDisplayProfileId?.takeUnless {
                 it == ProfileStateResolver.STOCK_PROFILE_ID || it == ProfileStateResolver.MANUAL_PROFILE_ID
             }
             this.gpuPolicy = gpuPolicy
+            this.controls = controls
             this.selectedGpuMaxFrequencyHz = selectedGpuMaxFrequencyHz
             val outcome = PerformanceRepository.ApplyOutcome(
                     actualValues = selectedValues,

@@ -9,9 +9,10 @@ data class AppProfileAssignment(
     val customMaxFrequencies: Map<Int, Int> = emptyMap(),
     val customGpuMaxFrequencyHz: Int? = null,
     val autoTuneTargetFps: Int? = null,
+    val customControls: ProfileControls = ProfileControls(),
 ) {
     val isCustom: Boolean
-        get() = customMaxFrequencies.isNotEmpty() || customGpuMaxFrequencyHz != null
+        get() = customMaxFrequencies.isNotEmpty() || customGpuMaxFrequencyHz != null || !customControls.isEmpty
 
     val isAutoTune: Boolean
         get() = autoTuneTargetFps != null

@@ -15,4 +15,5 @@ data class PerformanceProfile(
     val isEditable: Boolean = source == ProfileSource.USER,
     val isDeletable: Boolean = source == ProfileSource.USER,
     val gpuMaxFrequencyHz: Int? = null,
+    val controls: ProfileControls = ProfileControls(),
 )
