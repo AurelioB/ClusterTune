@@ -1,6 +1,6 @@
 # API methods
 
-Every method of API version 1. Names, replies, errors and the settings syntax are explained in the [[API overview|API]]. Examples show the [[command line|Command-Line]] (`clustertune …`, run through `adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune`) and an app call; `content call` and the plugin take the same method and argument.
+Every method of API version 1. Names, replies, errors and the settings syntax are explained in the [API overview](API). Examples show the [command line](Command-Line) (`clustertune …`, run through `adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune`) and an app call; `content call` and the plugin take the same method and argument.
 
 Example values come from an AYN Odin 3 (CPU policies 0 and 6, Adreno GPU). Yours differ: read them from `device.get`.
 

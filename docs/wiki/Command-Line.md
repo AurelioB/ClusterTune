@@ -23,7 +23,7 @@ Add `-s SERIAL` after `adb` when several devices are connected.
 
 ## Commands
 
-Commands are the [[API methods|API-Methods]] with a space instead of the dot, and a resource alone runs its read command. The dotted form (`profile.apply`) works too.
+Commands are the [API methods](API-Methods) with a space instead of the dot, and a resource alone runs its read command. The dotted form (`profile.apply`) works too.
 
 | Command | Does |
 | --- | --- |

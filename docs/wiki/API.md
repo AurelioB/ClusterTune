@@ -4,17 +4,17 @@ ClusterTune's external API (version 1) lists and applies profiles, reads what is
 
 - Provider authority: `com.aure.clustertune.api`, URI `content://com.aure.clustertune.api`
 - JSON frequencies: CPU in integer **kHz**, GPU in integer **Hz**. The [short settings syntax](#short-settings-syntax) uses MHz by default.
-- Every name and value is defined in the [[contract library|Java-Library]].
+- Every name and value is defined in the [contract library](Java-Library).
 
 ## Ways in
 
 | Entry point | Who uses it | Details |
 | --- | --- | --- |
-| `ContentResolver.call(uri, method, arg, extras)` | Android apps | [[Java library|Java-Library]] |
-| `clustertune` command line | ADB from a computer | [[Command line|Command-Line]] |
+| `ContentResolver.call(uri, method, arg, extras)` | Android apps | [Java library](Java-Library) |
+| `clustertune` command line | ADB from a computer | [Command line](Command-Line) |
 | `adb shell content call …` | ADB, firmware with Android's `content` command | [Raw ADB commands](#raw-adb-commands) |
 | `adb shell am broadcast … ShellApiReceiver …` | ADB, every firmware (the command line uses it) | [Raw ADB commands](#raw-adb-commands) |
-| Locale/Tasker action plugin | Tasker, MacroDroid, Automate | [[Tasker plugin|Tasker-Plugin]] |
+| Locale/Tasker action plugin | Tasker, MacroDroid, Automate | [Tasker plugin](Tasker-Plugin) |
 
 All of them run the same code: method names, arguments, validation, errors and replies are identical. Calls from every entry point are serialized together.
 
@@ -24,7 +24,7 @@ There is no Android permission to request. ClusterTune identifies each caller an
 
 - **ClusterTune itself and root (UID 0)** are always allowed; root could change the clocks directly anyway.
 - **Apps** (identified by their Binder UID) and **ADB** (as "ADB shell") are asked the first time: "Allow *App* to control ClusterTune?". The call that raised the question waits for the answer (60 seconds; 45 seconds through `am broadcast`) and then runs or fails with `access_denied`. Other calls from the same caller while the question is open, and a call whose question went unanswered, fail with `access_pending` without running.
-- **Automation apps** are asked when they first add a ClusterTune plugin action (see [[Tasker plugin|Tasker-Plugin]]).
+- **Automation apps** are asked when they first add a ClusterTune plugin action (see [Tasker plugin](Tasker-Plugin)).
 - Android does not let a background app open a dialog, so unless ClusterTune is on screen the question arrives as a high-importance notification; tapping it opens the dialog.
 
 Every decision is listed under **Settings → App access**, where it can be switched or removed (asked again next time); ADB is always listed first, so it can be allowed before its first command. Decisions are checked on every call and recorded in History. Several apps sharing one UID are allowed if any of them is allowed. Package names, claimed UIDs, URI grants and extras cannot grant access.
@@ -51,7 +51,7 @@ clustertune profile apply medium      =  method "profile.apply", arg "medium"
 clustertune tuning                    =  method "tuning" (shortcut for "tuning.get"), no arg
 ```
 
-See [[API methods|API-Methods]] for every method's argument, reply and examples.
+See [API methods](API-Methods) for every method's argument, reply and examples.
 
 ### Tuning, state and profiles
 
@@ -155,7 +155,7 @@ Observing needs no approval; the signals only say that something changed.
 
 ## Raw ADB commands
 
-The [[command line|Command-Line]] is the convenient way. The raw forms are useful in scripts that already parse JSON:
+The [command line](Command-Line) is the convenient way. The raw forms are useful in scripts that already parse JSON:
 
 ```sh
 # Android's content command

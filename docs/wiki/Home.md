@@ -11,11 +11,11 @@ ClusterTune has an external API. Every way of using it reaches the same methods 
 
 | You want to… | Use | Page |
 | --- | --- | --- |
-| Control it from a computer over ADB | The built-in `clustertune` command line | [[Command line|Command-Line]] |
-| Automate it in Tasker, MacroDroid or Automate | ClusterTune's action plugin | [[Tasker plugin|Tasker-Plugin]] |
-| Call it from your own Android app | `ContentResolver.call` with the contract library | [[Java library|Java-Library]] |
-| Understand access, naming, errors and the settings syntax | The API overview | [[API overview|API]] |
-| Look up one method's arguments and reply | The method reference | [[API methods|API-Methods]] |
+| Control it from a computer over ADB | The built-in `clustertune` command line | [Command line](Command-Line) |
+| Automate it in Tasker, MacroDroid or Automate | ClusterTune's action plugin | [Tasker plugin](Tasker-Plugin) |
+| Call it from your own Android app | `ContentResolver.call` with the contract library | [Java library](Java-Library) |
+| Understand access, naming, errors and the settings syntax | The API overview | [API overview](API) |
+| Look up one method's arguments and reply | The method reference | [API methods](API-Methods) |
 
 A quick taste, over ADB:
 
