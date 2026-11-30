@@ -44,12 +44,12 @@ public final class ClusterTuneApi {
         public static final String LIST_PROFILES = "list_profiles";
         public static final String GET_CAPABILITIES = "get_capabilities";
         public static final String GET_CURRENT = "get_current";
-        /** {@code arg}: a profile ID from {@link #LIST_PROFILES}. */
+        /** {@code arg}: a profile ID from {@link #LIST_PROFILES}, or its name or a unique start of a word in it. */
         public static final String APPLY_PROFILE = "apply_profile";
-        /** {@code arg}: a JSON settings object (partial update to the saved normal settings). */
+        /** {@code arg}: settings such as {@code cpu6.max=2.4GHz gpu.max=600} (MHz by default, snapped to supported steps) or a JSON settings object; a partial update to the saved normal settings. */
         public static final String SET_VALUES = "set_values";
         public static final String LIST_APP_ASSIGNMENTS = "list_app_assignments";
-        /** {@code arg}: a JSON assignment object. */
+        /** {@code arg}: {@code PACKAGE PROFILE}, {@code PACKAGE SETTINGS...}, {@code PACKAGE autotune=FPS} or a JSON assignment object. */
         public static final String SET_APP_ASSIGNMENT = "set_app_assignment";
         /** {@code arg}: a package name. */
         public static final String CLEAR_APP_ASSIGNMENT = "clear_app_assignment";
@@ -83,6 +83,8 @@ public final class ClusterTuneApi {
         public static final String INVALID_ARGUMENT = "invalid_argument";
         public static final String UNSUPPORTED_VERSION = "unsupported_version";
         public static final String PROFILE_NOT_FOUND = "profile_not_found";
+        /** A profile name matched more than one profile; {@code data.matches} lists them. Use the ID or a longer name. */
+        public static final String AMBIGUOUS_PROFILE = "ambiguous_profile";
         public static final String UNSUPPORTED = "unsupported";
         public static final String UNAVAILABLE = "unavailable";
         public static final String CONFLICT = "conflict";

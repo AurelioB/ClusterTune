@@ -151,7 +151,8 @@
     <string name="plugin_method_clear_assignment_description">Stop applying settings when an app is visible.</string>
     <string name="plugin_method_get_current">Read current settings</string>
     <string name="plugin_method_get_current_description" formatted="false">Return the current limits and profile in %ct_data.</string>
-    <string name="plugin_arg_profile">Profile ID</string>
+    <string name="plugin_arg_profile">Profile name or ID</string>
     <string name="plugin_arg_package">Package name</string>
-    <string name="plugin_arg_json">Settings (JSON)</string>
+    <string name="plugin_arg_settings">Settings (MHz unless a unit is given)</string>
+    <string name="plugin_arg_assignment">Package, then a profile or settings</string>
 </resources>

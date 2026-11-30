@@ -542,4 +542,70 @@ class ExternalApiServiceTest {
             base.copy(profileId = ProfileStateResolver.MANUAL_PROFILE_ID),
         ).forEach { changed -> assertNotEquals(changed.toString(), normalRevision(base), normalRevision(changed)) }
     }
+
+    @Test fun `profiles can be applied by name or a unique word, and ambiguity is never guessed`() = runTest {
+        listOf("example", "Example Range", "range", "ran").forEach { query ->
+            val backend = backend()
+            val response = ExternalApiService(backend).execute("apply_profile", query)
+            assertTrue(query, response.ok)
+            assertEquals(query, "range", backend.lastTarget.profileId)
+        }
+        val other = range.copy(id = "other", name = "Example other")
+        val ambiguous = backend(initial.copy(displayProfiles = listOf(range, other, stock)))
+        val response = ExternalApiService(ambiguous).execute("apply_profile", "example")
+        assertEquals("ambiguous_profile", response.code)
+        assertEquals(listOf("range", "other"), response.data.arr("matches").map { it.jsonObject.str("id") })
+        assertTrue(ambiguous.applied.isEmpty())
+        assertEquals("profile_not_found", ExternalApiService(backend()).execute("apply_profile", "turbo").code)
+    }
+
+    @Test fun `short settings snap to supported steps, report each move and patch the saved normal settings`() = runTest {
+        val backend = backend()
+        val response = ExternalApiService(backend).execute("set_values", "cpu4.max=700kHz gpu.max=650Hz cpu.gov=walt cpu0.min=400kHz")
+        assertTrue(response.message, response.ok)
+        val target = backend.lastTarget
+        assertEquals(mapOf(0 to 900, 4 to 600), target.maximums)
+        assertEquals(600, target.gpuMaximum)
+        assertEquals(mapOf(0 to "walt", 4 to "walt"), target.controls.cpuGovernors)
+        assertEquals(600, target.controls.minFrequencies[0])
+        assertEquals("performance", target.controls.gpuGovernor)
+        assertEquals(
+            listOf("cpu0.min" to 600, "cpu4.max" to 600, "gpu.max" to 600),
+            response.data.arr("adjusted").map { it.jsonObject.let { a -> a.str("setting") to (a["applied_khz"] ?: a["applied_hz"])!!.jsonPrimitive.int } },
+        )
+        val stockMax = backend().also { ExternalApiService(it).execute("set_values", "cpu0.max=stock") }
+        assertEquals(1200, stockMax.lastTarget.maximums[0])
+        assertFalse(ExternalApiService(backend()).execute("set_values", "cpu0.max=900kHz").data.containsKey("adjusted"))
+    }
+
+    @Test fun `malformed short settings fail before the host is touched`() = runTest {
+        listOf("cpu0.max=fast", "cpu0.speed=1", "gpu.min=300").forEach { request ->
+            val backend = backend()
+            assertEquals(request, "invalid_argument", ExternalApiService(backend).execute("set_values", request).code)
+            assertEquals(request, 0, backend.reads)
+        }
+    }
+
+    @Test fun `short assignments take a profile name, settings or an Auto Tune target`() = runTest {
+        val byName = backend()
+        assertTrue(ExternalApiService(byName).execute("set_app_assignment", "com.example.game example").ok)
+        assertEquals("range", byName.saved.single().profileId)
+
+        val custom = backend()
+        val response = ExternalApiService(custom).execute("set_app_assignment", "com.example.game cpu4.max=700kHz cpu0.gov=walt")
+        assertTrue(response.message, response.ok)
+        assertEquals(mapOf(4 to 600), custom.saved.single().customMaxFrequencies)
+        assertEquals(mapOf(0 to "walt"), custom.saved.single().customControls.cpuGovernors)
+        assertEquals("cpu4.max", response.data.arr("adjusted").single().jsonObject.str("setting"))
+
+        val autoTune = backend()
+        assertTrue(ExternalApiService(autoTune).execute("set_app_assignment", "com.example.game autotune=60").ok)
+        assertEquals(60, autoTune.saved.single().autoTuneTargetFps)
+
+        listOf("com.example.game", "com.example.game cpu0.max=stock", "com.example.game autotune=0", "bad! example").forEach { request ->
+            val backend = backend()
+            assertEquals(request, "invalid_argument", ExternalApiService(backend).execute("set_app_assignment", request).code)
+            assertTrue(request, backend.saved.isEmpty())
+        }
+    }
 }

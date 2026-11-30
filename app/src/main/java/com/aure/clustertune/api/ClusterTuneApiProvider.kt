@@ -1,6 +1,7 @@
 package com.aure.clustertune.api
 
 import com.aure.clustertune.api.contract.ClusterTuneApi
+import com.aure.clustertune.cli.CliLauncher
 import android.content.ContentProvider
 import android.content.ContentProviderOperation
 import android.content.Context
@@ -25,7 +26,13 @@ import kotlinx.coroutines.runBlocking
 class ClusterTuneApiProvider : ContentProvider() {
 
     // Provider construction must stay cheap: no host, datastore, observer or coroutine until use.
-    override fun onCreate(): Boolean = true
+    // Providers start with every ClusterTune process (also after boot and updates), so this is
+    // where the command-line launcher is kept current, off the main thread.
+    override fun onCreate(): Boolean {
+        val appContext = requireNotNull(context).applicationContext
+        Thread({ CliLauncher.publish(appContext) }, "clustertune-cli-launcher").start()
+        return true
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val ctx = requireNotNull(context)

@@ -101,7 +101,7 @@ Every reply is an Android `Bundle` with these fields:
 | `message` | String | Explanation on failure; not intended for parsing |
 | `data` | String | A JSON object; on failure `{}` or failure details such as `reason` or `revision` |
 
-Accepted extras: the optional integer `api_version: 1`, and the optional string `expected_revision` for `apply_profile` and `set_values` only. Unknown extras, unsupported versions or misplaced revisions fail explicitly. Read methods take `arg = null`. Method names are case-sensitive. Clients should tolerate new response fields and use IDs rather than display names. Failures may include fields in `data` (for example `reason` for `unavailable` and `revision` for `conflict`).
+Accepted extras: the optional integer `api_version: 1`, and the optional string `expected_revision` for `apply_profile` and `set_values` only. Unknown extras, unsupported versions or misplaced revisions fail explicitly. Read methods take `arg = null`. Method names are case-sensitive. Clients should tolerate new response fields. Profiles can be named for convenience, but apps should store IDs, because users can rename profiles. Failures may include fields in `data` (for example `reason` for `unavailable`, `revision` for `conflict` and `matches` for `ambiguous_profile`).
 
 | Method | `arg` | JSON in `data` |
 | --- | --- | --- |
@@ -109,10 +109,10 @@ Accepted extras: the optional integer `api_version: 1`, and the optional string 
 | `list_profiles` | null | Availability fields, `profiles` in the UI's order, including Stock when CPU policies are known |
 | `get_capabilities` | null | Availability fields, CPU policy IDs/cores, valid frequency lists, Stock reference frequencies, available governors, optional GPU |
 | `get_current` | null | Live limits, effective governors, requested overrides, matching fixed profile, saved normal settings and `revision`, effective owner, Auto Tune and app-detection status |
-| `apply_profile` | A profile ID from `list_profiles` | `applied: true`, requested profile identity, verified maximum-limit readback, new `revision` |
-| `set_values` | A JSON settings object below | `applied: true`, `profile: null`, verified maximum-limit readback, new `revision` |
+| `apply_profile` | A profile ID or name (see [Profile names](#profile-names)) | `applied: true`, requested profile identity, verified maximum-limit readback, new `revision` |
+| `set_values` | Settings in the [short form or JSON](#custom-settings) | `applied: true`, `profile: null`, verified maximum-limit readback, new `revision`, and `adjusted` when a short-form value was snapped |
 | `list_app_assignments` | null | `auto_tune_enabled`, `app_detection`, `assignments` |
-| `set_app_assignment` | A JSON assignment object below | The stored `assignment` and `app_detection` status |
+| `set_app_assignment` | An assignment in the [short form or JSON](#app-assignments) | The stored `assignment`, `app_detection` status, and `adjusted` when a short-form value was snapped |
 | `clear_app_assignment` | A package name | `removed`: whether an assignment existed |
 
 Availability fields are `available`, `unavailable_reason` and `execution_method` (`pserver`, `root` or null). `available: false` means the privileged host could not be used or there are no tunable CPU policies. Discovery can still list stored profiles and any readable policy information. Reads of live current settings and all CPU/GPU mutations fail with `unavailable` in this state; its `data` contains `reason`, `execution_method` and `host_error`. Reasons are `no_execution_method` (neither PServer nor root works), `host_unavailable` (a method was found, but the privileged host could not be started or queried; `host_error` explains why when known) and `no_cpu_policies`.
@@ -145,9 +145,26 @@ CPU capabilities contain `id`, `cores`, `min_khz` and `max_khz` arrays, `stock_m
 - `auto_tune`: `enabled` (the experimental setting), `active`, `target_fps` and the tuned `package` while active, plus diagnostics from the latest session: `status` (for example `waiting_for_frames`, `optimizing`, `monitoring`, `stopped`), `reason` (for example `frame_data_stale`, `efficiency_trim`, `healthy_at_floor`), `measured_fps`, `frame_backend` and a human-readable `message`. Include these when reporting an Auto Tune problem.
 - `app_detection`: `connected` and the last connection `error`. App assignments and Auto Tune only act while app detection is connected.
 
+### Profile names
+
+`apply_profile` and assignments accept a profile ID, its exact name ignoring case (`medium underclock`), or a unique start of the name or of one of its words (`medium`, `large u`, `stock`). If several profiles match, the call fails with `ambiguous_profile` and lists them in `data.matches`; nothing is guessed. No match fails with `profile_not_found`, listing the profile names.
+
 ## Custom settings
 
-Pass a JSON object as `arg` to `set_values`. It is a partial update to the **saved normal settings** reported by `get_current.normal`, not to whatever happens to be applied live. Live values can be temporary Auto Tune ceilings or an app/sleep override; building on them would save those temporary values as the normal settings.
+Pass settings as `arg` to `set_values`, in the short form or as a JSON object. It is a partial update to the **saved normal settings** reported by `get_current.normal`, not to whatever happens to be applied live. Live values can be temporary Auto Tune ceilings or an app/sleep override; building on them would save those temporary values as the normal settings.
+
+### Short form
+
+```text
+cpu6.max=2.4GHz gpu.max=600 cpu.gov=schedutil cpu0.min=stock
+```
+
+- Settings are `TARGET.FIELD=VALUE`, separated by spaces or commas. Targets: `cpuN` (policy ID from `get_capabilities`), `cpu` (every policy; a `cpuN` setting overrides it) and `gpu`. Fields: `max`, `min` (CPU only) and `gov`.
+- Frequencies are **MHz** unless they carry a unit: `2.4GHz`, `2400`, `2400MHz`, `2400000kHz` and `2400000000Hz` are the same. `stock` selects the Stock maximum or Stock minimum mode; a governor of `default` releases the override. Both are the JSON `null`.
+- Frequencies snap to a supported step: **maximums down, minimums up**, so a requested ceiling is never exceeded and a requested floor never undercut. Values beyond the range use its last step. Each moved value is reported in `adjusted`, for example `{"setting":"gpu.max","requested":"600","applied_hz":525000000}` (`applied_khz` for CPU).
+- Everything else is identical to JSON: the result is translated into the JSON request below and validated the same way.
+
+### JSON
 
 ```json
 {
@@ -174,11 +191,21 @@ Mutation success contains the maxima read back and verified by the host, and the
 
 `get_current.normal.revision` identifies the saved normal settings. Pass it as the `expected_revision` string extra to `apply_profile` or `set_values`; ClusterTune compares it under the same lock that serializes every apply, and fails with `conflict` (with the current `revision` in `data`) instead of writing if anything changed the saved settings in between. This makes a retry after a lost IPC reply safe: if the first call succeeded, the retry fails with `conflict` rather than applying twice. `set_values` is always conditional on the saved settings it was built from, even without the extra, so concurrent changes are never silently overwritten.
 
-Errors include `access_denied`, `access_pending`, `unknown_method`, `invalid_argument`, `unsupported_version`, `profile_not_found`, `unsupported`, `unavailable`, `conflict`, `apply_failed`, `superseded`, `persistence_failed`, `operation_failed`, and `response_too_large`. The two access codes are described under [App access](#app-access-and-android-clients). `persistence_failed` means hardware was updated but the normal settings could not be saved; `superseded` can also follow a hardware write when a newer manual request (from the UI or API) replaced it. Read `get_current` after either. Validation errors make no tuning request; actual write failures use the host's existing rollback and verification behavior. Work after a successful write (History, Quick Settings refresh) never turns that success into a failure.
+Errors include `access_denied`, `access_pending`, `unknown_method`, `invalid_argument`, `unsupported_version`, `profile_not_found`, `ambiguous_profile`, `unsupported`, `unavailable`, `conflict`, `apply_failed`, `superseded`, `persistence_failed`, `operation_failed`, and `response_too_large`. The two access codes are described under [App access](#app-access-and-android-clients). `persistence_failed` means hardware was updated but the normal settings could not be saved; `superseded` can also follow a hardware write when a newer manual request (from the UI or API) replaced it. Read `get_current` after either. Validation errors make no tuning request; actual write failures use the host's existing rollback and verification behavior. Work after a successful write (History, Quick Settings refresh) never turns that success into a failure.
 
 ## App assignments
 
 App assignments make ClusterTune apply settings while an app is visible, exactly like the app-profile dialog: a saved profile, custom values, or an Auto Tune FPS target. Each package has at most one assignment; `set_app_assignment` replaces it, so repeating a call is safe.
+
+Short form: the package, then a profile, short-form settings, or `autotune=FPS`:
+
+```text
+com.example.game medium
+com.example.game cpu6.max=2.4GHz gpu.max=607 cpu6.gov=schedutil
+com.example.game autotune=60
+```
+
+Short-form assignment values snap like `set_values` (custom maximums only to real firmware steps). `stock` and `default` are rejected there, because leaving a setting out already keeps the normal one. JSON:
 
 ```json
 {"package": "com.example.game", "profile_id": "example-profile-id"}
@@ -189,68 +216,78 @@ App assignments make ClusterTune apply settings while an app is visible, exactly
 }}
 ```
 
-- Exactly one of `profile_id`, `custom` or `auto_tune` is required. The package must be installed and visible to ClusterTune (launcher apps); ClusterTune itself cannot be assigned. The label always comes from Android.
+- Exactly one of `profile_id` (an ID or [name](#profile-names)), `custom` or `auto_tune` is required. The package must be installed and visible to ClusterTune (launcher apps); ClusterTune itself cannot be assigned. The label always comes from Android.
 - `auto_tune.target_fps` is 1–1000 and requires **Enable autotune settings (experimental)** in ClusterTune Settings; otherwise the call fails with `unsupported`. As in the UI, the runtime target never exceeds the app display's refresh rate.
 - While the app is visible, anything the assignment does not set keeps the saved normal settings: a CPU maximum that is `null` or omitted uses the normal maximum, and a policy or GPU without its own minimum or governor keeps the normal minimum and governor. The same applies to saved-profile assignments, whose Stock minimums and Default governors leave those controls to the normal settings. An inherited minimum above the app's maximum for that policy is dropped (Stock minimum). Custom maxima must be in the policy's `max_khz` capabilities and also be a real firmware bin (the Stock alias is not a custom value; omit the policy instead). Custom values require `available: true`.
 - `list_app_assignments` returns each assignment as `package`, `label`, `type` (`profile`, `custom` or `auto_tune`), `profile`, `custom`, `auto_tune` and `active` (false for Auto Tune assignments while the setting is off).
 - Assignments only act while app detection is connected. `set_app_assignment` asks Android to start it if needed, but Android 12+ can refuse that while ClusterTune is in the background; the assignment is saved either way and takes effect once ClusterTune is opened or the device boots. Check `app_detection.connected`.
 
-## ADB and a short on-device command
+## ADB and the command line
 
-Android's built-in `content` command reaches the same provider; no extra service or root shell is needed.
+ADB is not trusted automatically. The first command asks "Allow ADB shell to control ClusterTune?" on the device and waits for the answer (up to 60 seconds through `content`, 45 seconds through the broadcast entry point the command line uses). The answer is remembered. To skip the question, open ClusterTune's Settings and switch on **ADB shell** under **App access** before the first command; switching it off or **Remove** works as for apps. While the question is open, or after it was not answered in time, commands return `access_pending`; after **Don't allow** they return `access_denied`.
 
-ADB is not trusted automatically. The first command asks "Allow ADB shell to control ClusterTune?" on the device and waits for the answer (up to 60 seconds through `content`, 45 seconds through the broadcast fallback below). The answer is remembered. To skip the question, open ClusterTune's Settings and switch on **ADB shell** under **App access** before the first command; switching it off or **Remove** works as for apps. While the question is open, or after it was not answered in time, commands return `access_pending`; after **Don't allow** they return `access_denied`.
+### Command line
+
+ClusterTune contains a `clustertune` command line. After ClusterTune has started once, it keeps a small launcher in its own app storage, which Android deletes together with the app, so nothing is left behind after uninstalling:
 
 ```sh
-adb shell content call --uri content://com.aure.clustertune.api --method get_api_info
-adb shell content call --uri content://com.aure.clustertune.api --method list_profiles
-adb shell content call --uri content://com.aure.clustertune.api --method get_capabilities
-adb shell content call --uri content://com.aure.clustertune.api --method get_current
-adb shell content call --uri content://com.aure.clustertune.api --method apply_profile --arg virtual_stock
-adb shell content call --uri content://com.aure.clustertune.api --method list_app_assignments
-adb shell content call --uri content://com.aure.clustertune.api --method clear_app_assignment --arg com.example.game
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune help
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune profiles
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune profile medium
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune set cpu6.max=2.4GHz gpu.max=600
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune current
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune caps
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune assign com.example.game large
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune unassign com.example.game
 ```
 
-Custom JSON needs quotes that reach the device shell intact. For example, clearing policy 0's minimum override:
+On a computer, an alias keeps it short: `alias ct='adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune'`, then `ct profile medium`.
+
+| Command | Does |
+| --- | --- |
+| `profiles` | Lists profiles: name, ID, source |
+| `profile NAME` | Applies a profile by [name](#profile-names) or ID |
+| `current` | Live ranges and governors, saved settings and revision, owner, Auto Tune, app detection |
+| `caps` | CPU policies with their frequency steps in MHz, governors, GPU steps |
+| `set SETTING...` | Changes part of the saved normal settings ([short form](#short-form)) |
+| `assignments` | Lists app assignments |
+| `assign PACKAGE PROFILE`, `assign PACKAGE SETTING...`, `assign PACKAGE autotune=FPS` | Assigns an app |
+| `unassign PACKAGE` | Removes an assignment |
+| `api` | API version and methods |
+
+`--json` prints the raw reply instead of the readable summary; `--if-revision REV` makes `profile` and `set` conditional on the saved revision from `current`. The exit status is 0 on success, 1 for an API error (code and message on stderr), 2 for a usage error, 3 when ADB access is denied or waiting for approval, and 4 when ClusterTune did not answer.
+
+The launcher looks up ClusterTune's current APK with `pm path` on every run and starts the command line from it with `app_process` as the shell user, so it always matches the installed version and needs no root. Shared storage cannot hold executable files, hence `sh`. ADB's shell has no writable directory on its `PATH`, so a bare `clustertune` command is not possible without root.
+
+### Raw commands
+
+Android's built-in `content` command reaches the same provider; no extra service or root shell is needed:
 
 ```sh
-adb shell 'content call --uri content://com.aure.clustertune.api --method set_values --arg '\''{"cpu":[{"id":0,"min_khz":null}]}'\'''
+adb shell content call --uri content://com.aure.clustertune.api --method list_profiles
+adb shell content call --uri content://com.aure.clustertune.api --method get_current
+adb shell content call --uri content://com.aure.clustertune.api --method apply_profile --arg medium
+adb shell content call --uri content://com.aure.clustertune.api --method set_values --arg 'cpu6.max=2.4GHz,gpu.max=600'
+adb shell content call --uri content://com.aure.clustertune.api --method clear_app_assignment --arg com.example.game
 ```
 
 A conditional write passes the revision from `get_current` as a string extra:
 
 ```sh
-adb shell 'content call --uri content://com.aure.clustertune.api --method apply_profile --arg virtual_stock --extra expected_revision:s:0123456789abcdef'
+adb shell content call --uri content://com.aure.clustertune.api --method apply_profile --arg medium --extra expected_revision:s:0123456789abcdef
 ```
 
-### Firmware without `content`
-
-Some firmware omits the `content` command (for example AYN Odin 3, Android 15: `content: inaccessible or not found`). ClusterTune also accepts the same calls from ADB through `am broadcast`, which every device has:
+Some firmware omits the `content` command (for example AYN Odin 3, Android 15: `content: inaccessible or not found`). ClusterTune also accepts the same calls through `am broadcast`, which every device has and which the command line uses:
 
 ```sh
 adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method get_current
-adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method apply_profile --es arg virtual_stock --es expected_revision 0123456789abcdef
-adb shell 'am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method set_values --es arg '\''{"cpu":[{"id":0,"min_khz":null}]}'\'''
+adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method apply_profile --es arg medium --es expected_revision 0123456789abcdef
+adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method set_values --es arg 'cpu6.max=2.4GHz,gpu.max=600'
 ```
 
 Pass the method as `--es method`, its argument as `--es arg`, and API extras as their own extras (`--es expected_revision …`, `--ei api_version 1`). The reply is the same reply as JSON, with `data` nested, printed as `Broadcast completed: result=-1, data="{…}"` (`result=1` on an API failure). The receiver requires senders to hold `android.permission.DUMP`, which the ADB shell, root and the system hold; an ordinary app can only obtain it through an explicit `pm grant` over ADB. Android does not say which of them sent a broadcast, so every call here, including a root shell's, uses the ADB shell decision. Apps should use the provider. Calls through either entry point are serialized together.
 
-The optional repository helper makes commands shorter and uses `content` when present, otherwise the broadcast entry point. Install it once on the device:
-
-```sh
-adb push tools/clustertune /data/local/tmp/clustertune
-adb shell chmod 755 /data/local/tmp/clustertune
-adb shell /data/local/tmp/clustertune profiles
-adb shell /data/local/tmp/clustertune capabilities
-adb shell /data/local/tmp/clustertune current
-adb shell /data/local/tmp/clustertune profile virtual_stock
-adb shell '/data/local/tmp/clustertune set '\''{"cpu":[{"id":0,"min_khz":null}]}'\'''
-adb shell /data/local/tmp/clustertune assignments
-adb shell '/data/local/tmp/clustertune assign '\''{"package":"com.example.game","auto_tune":{"target_fps":60}}'\'''
-adb shell /data/local/tmp/clustertune unassign com.example.game
-```
-
-Use `adb -s SERIAL` when several devices are attached. ADB's `content` utility prints a `Result: Bundle[…]`, and `am broadcast` prints `Broadcast completed: …, data="…"`; inspect `ok`/`code`, because an API-level failure does not make either shell command's process exit nonzero.
+Use `adb -s SERIAL` when several devices are attached. Commas avoid quoting short-form settings through `adb shell`; JSON needs quotes that reach the device shell intact. `content` prints a `Result: Bundle[…]` and `am broadcast` prints `Broadcast completed: …, data="…"`; inspect `ok`/`code`, because an API-level failure does not make either command exit nonzero (the command line's exit status does reflect it).
 
 ## Automation apps (Tasker plugin)
 
@@ -258,9 +295,9 @@ ClusterTune is a standard Locale/Tasker action plugin, so it works in Tasker, Ma
 
 | Action | Setting |
 | --- | --- |
-| Apply profile | A profile ID; the screen lists the saved profiles |
-| Set CPU/GPU values | A JSON settings object, as for `set_values` |
-| Assign an app | A JSON assignment object, as for `set_app_assignment` |
+| Apply profile | A profile name or ID; the screen lists the saved profiles |
+| Set CPU/GPU values | Settings in the [short form](#short-form) or JSON, as for `set_values` |
+| Assign an app | The package, then a profile or settings, as for `set_app_assignment` |
 | Remove an app assignment | A package name |
 | Read current settings | Nothing |
 

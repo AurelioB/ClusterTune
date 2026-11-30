@@ -243,13 +243,14 @@ class PluginEditActivity : ComponentActivity() {
     private fun argLabel(method: String) = getString(when (method) {
         Method.APPLY_PROFILE -> R.string.plugin_arg_profile
         Method.CLEAR_APP_ASSIGNMENT -> R.string.plugin_arg_package
-        else -> R.string.plugin_arg_json
+        Method.SET_APP_ASSIGNMENT -> R.string.plugin_arg_assignment
+        else -> R.string.plugin_arg_settings
     })
 
     private fun argExample(method: String) = when (method) {
-        Method.APPLY_PROFILE -> "virtual_stock"
-        Method.SET_VALUES -> """{"cpu":[{"id":0,"max_khz":1500000}]}"""
-        Method.SET_APP_ASSIGNMENT -> """{"package":"com.example.game","profile_id":"virtual_stock"}"""
+        Method.APPLY_PROFILE -> "stock"
+        Method.SET_VALUES -> "cpu0.max=1500 gpu.max=600"
+        Method.SET_APP_ASSIGNMENT -> "com.example.game stock"
         else -> "com.example.game"
     }
 

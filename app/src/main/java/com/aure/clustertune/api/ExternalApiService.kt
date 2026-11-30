@@ -106,22 +106,25 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
                 currentJson(state, backend.readContext())
             }
             ClusterTuneApi.Method.APPLY_PROFILE -> {
-                val profileId = requireIdentifier(arg, "A profile ID is required")
+                val query = requireIdentifier(arg, "A profile ID or name is required")
                 val state = backend.readState()
                 requireAvailable(state)
-                applyTarget(state, resolveProfile(state, profileId), expectedRevision)
+                applyTarget(state, resolveProfile(state, query), expectedRevision)
             }
             ClusterTuneApi.Method.SET_VALUES -> {
-                val patch = parsePatch(arg)
+                val shortSettings = if (isShortSyntax(arg)) parseShortSettings(arg!!) else null
+                val jsonPatch = if (shortSettings == null) parsePatch(arg) else null
                 val state = backend.readState()
                 requireAvailable(state)
+                val patch = shortSettings?.let { shortSettingsToJson(it, cpuSteps(state, forAssignment = false), gpuSteps(state), allowReset = true) }
+                    ?: ShortPatch(jsonPatch!!, emptyList())
                 val stored = backend.readContext().storedNormal
                 val baseRevision = normalRevision(stored)
                 if (expectedRevision != null && expectedRevision != baseRevision) conflict(baseRevision)
-                val target = resolvePatch(state, resolveNormalSettings(state, stored), patch)
+                val target = resolvePatch(state, resolveNormalSettings(state, stored), patch.json)
                 // A partial update is relative to the saved settings it was built from, so it is
                 // always conditional on them, even when the caller supplied no revision.
-                applyTarget(state, target, expectedRevision ?: baseRevision)
+                applyTarget(state, target, expectedRevision ?: baseRevision, patch.adjusted)
             }
             ClusterTuneApi.Method.LIST_APP_ASSIGNMENTS -> {
                 requireNoArgument(arg)
@@ -149,7 +152,12 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
         ExternalApiResponse(false, "operation_failed", failure.message ?: "The operation failed")
     }
 
-    private suspend fun applyTarget(state: TunerState, target: ExternalApiTarget, expectedRevision: String?): JsonObject {
+    private suspend fun applyTarget(
+        state: TunerState,
+        target: ExternalApiTarget,
+        expectedRevision: String?,
+        adjusted: List<ShortAdjustment> = emptyList(),
+    ): JsonObject {
         validateTarget(state, target)
         val applied = backend.apply(state, target, expectedRevision)
         return buildJsonObject {
@@ -160,13 +168,28 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
             }))
             put("gpu", applied.gpuMaximum?.let { buildJsonObject { put("max_hz", it) } } ?: JsonNull)
             put("revision", applied.revision?.let(::JsonPrimitive) ?: JsonNull)
+            if (adjusted.isNotEmpty()) put("adjusted", adjustmentsJson(adjusted))
         }
     }
 
-    private fun resolveProfile(state: TunerState, id: String): ExternalApiTarget {
-        val profile = state.displayProfiles.firstOrNull { it.id == id }
-            ?: fail("profile_not_found", "No profile has ID $id")
+    private fun resolveProfile(state: TunerState, query: String): ExternalApiTarget {
+        val profile = findProfile(state, query)
         return ExternalApiTarget(profile.maxFrequencies, profile.gpuMaxFrequencyHz, profile.controls, profile.id, profile.name)
+    }
+
+    /** A profile by ID, name or unique start of a word in its name. */
+    private fun findProfile(state: TunerState, query: String): PerformanceProfile {
+        val profiles = state.displayProfiles
+        return when (val match = matchProfile(query, profiles.map { it.id to it.name })) {
+            is ProfileMatch.Found -> profiles.first { it.id == match.id }
+            is ProfileMatch.Ambiguous -> throw ExternalApiFailure(
+                ClusterTuneApi.ErrorCode.AMBIGUOUS_PROFILE,
+                "\"$query\" matches several profiles: ${match.matches.joinToString { it.second }}. Use more of the name or the ID.",
+                buildJsonObject { put("matches", JsonArray(match.matches.map { (id, name) -> profileIdentity(id, name) })) },
+            )
+            ProfileMatch.None -> fail(ClusterTuneApi.ErrorCode.PROFILE_NOT_FOUND,
+                "No profile matches \"$query\". Profiles: ${profiles.joinToString { it.name }}")
+        }
     }
 
     private fun resolvePatch(state: TunerState, normal: ResolvedPerformanceTarget, patch: JsonObject): ExternalApiTarget {
@@ -243,15 +266,19 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
             ?: fail("invalid_argument", "${request.packageName} is not installed or not visible to ClusterTune")
         val state = backend.readState()
         val context = backend.readContext()
+        var adjusted = emptyList<ShortAdjustment>()
         val assignment = when {
-            request.profileId != null -> {
-                val profile = state.displayProfiles.firstOrNull { it.id == request.profileId }
-                    ?: fail("profile_not_found", "No profile has ID ${request.profileId}")
-                AppProfileAssignment(request.packageName, label, profileId = profile.id)
-            }
+            request.profileQuery != null ->
+                AppProfileAssignment(request.packageName, label, profileId = findProfile(state, request.profileQuery).id)
             request.autoTuneTargetFps != null -> {
                 if (!context.autoTuneEnabled) fail("unsupported", "Auto Tune is disabled in ClusterTune Settings")
                 AppProfileAssignment(request.packageName, label, autoTuneTargetFps = request.autoTuneTargetFps)
+            }
+            request.shortCustom != null -> {
+                requireAvailable(state)
+                val patch = shortSettingsToJson(request.shortCustom, cpuSteps(state, forAssignment = true), gpuSteps(state), allowReset = false)
+                adjusted = patch.adjusted
+                customAssignment(state, request.packageName, label, patch.json)
             }
             else -> customAssignment(state, request.packageName, label, request.custom!!)
         }
@@ -260,6 +287,7 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
         return buildJsonObject {
             put("assignment", assignmentJson(assignment, state, context.autoTuneEnabled))
             put("app_detection", appDetectionJson(context))
+            if (adjusted.isNotEmpty()) put("adjusted", adjustmentsJson(adjusted))
         }
     }
 
@@ -313,7 +341,7 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
     }
 
     private fun parsePatch(arg: String?): JsonObject {
-        val patch = parseObject(arg, "A JSON settings object is required")
+        val patch = parseObject(arg, "Settings are required: a JSON object or the short form, for example cpu0.max=1800 gpu.max=600MHz")
         rejectUnknownKeys(patch.keys, setOf("cpu", "gpu"), "Unknown settings")
         requireArgument(patch.isNotEmpty(), "At least one CPU or GPU setting is required")
         patch["cpu"]?.let { value -> parseCpuEntries(value) }
@@ -321,17 +349,36 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
         return patch
     }
 
+    /**
+     * Short form: `PACKAGE PROFILE`, `PACKAGE SETTINGS...` or `PACKAGE autotune=FPS`. A profile
+     * name may contain spaces; anything with `=` is a setting.
+     */
+    private fun parseShortAssignment(arg: String): AssignmentRequest {
+        val tokens = arg.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val packageName = requirePackageName(tokens.firstOrNull() ?: fail("invalid_argument", "A package name is required"))
+        val rest = tokens.drop(1)
+        requireArgument(rest.isNotEmpty(), "After the package, give a profile, settings such as cpu6.max=1800, or autotune=FPS")
+        rest.singleOrNull()?.let(AUTO_TUNE::matchEntire)?.let { match ->
+            val fps = match.groupValues[1].toIntOrNull()
+            requireArgument(fps != null && fps in 1..MAX_TARGET_FPS, "autotune must be between 1 and $MAX_TARGET_FPS")
+            return AssignmentRequest(packageName, null, null, fps)
+        }
+        if (rest.none { '=' in it }) return AssignmentRequest(packageName, rest.joinToString(" "), null, null)
+        return AssignmentRequest(packageName, null, null, null, shortCustom = parseShortSettings(rest.joinToString(" ")))
+    }
+
     private fun parseAssignment(arg: String?): AssignmentRequest {
-        val root = parseObject(arg, "A JSON assignment object is required")
+        if (isShortSyntax(arg)) return parseShortAssignment(arg!!)
+        val root = parseObject(arg, "An assignment is required: PACKAGE PROFILE, PACKAGE SETTINGS..., PACKAGE autotune=FPS or a JSON object")
         rejectUnknownKeys(root.keys, setOf("package", "profile_id", "custom", "auto_tune"), "Unknown assignment fields")
         val packageName = (root["package"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: fail("invalid_argument", "package must be a package name")
         requirePackageName(packageName)
         val targets = listOf("profile_id", "custom", "auto_tune").filter { root[it] != null && root[it] != JsonNull }
         requireArgument(targets.size == 1, "Exactly one of profile_id, custom or auto_tune is required")
-        val profileId = root["profile_id"]?.takeUnless { it == JsonNull }?.let { value ->
+        val profileQuery = root["profile_id"]?.takeUnless { it == JsonNull }?.let { value ->
             val id = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
-            requireIdentifier(id, "profile_id must be a profile ID")
+            requireIdentifier(id, "profile_id must be a profile ID or name")
         }
         val custom = root["custom"]?.takeUnless { it == JsonNull }?.let { value ->
             val custom = value as? JsonObject ?: fail("invalid_argument", "custom must be an object")
@@ -348,7 +395,7 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
             requireArgument(fps != null && fps in 1..MAX_TARGET_FPS, "target_fps must be between 1 and $MAX_TARGET_FPS")
             fps!!
         }
-        return AssignmentRequest(packageName, profileId, custom, autoTuneFps)
+        return AssignmentRequest(packageName, profileQuery, custom, autoTuneFps)
     }
 
     private fun parseCpuEntries(value: JsonElement) {
@@ -378,9 +425,11 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
 
     private data class AssignmentRequest(
         val packageName: String,
-        val profileId: String?,
+        /** A profile ID or name. */
+        val profileQuery: String?,
         val custom: JsonObject?,
         val autoTuneTargetFps: Int?,
+        val shortCustom: List<ShortSetting>? = null,
     )
 
     private companion object {
@@ -388,6 +437,7 @@ internal class ExternalApiService(private val backend: ExternalApiBackend) {
         val MUTATIONS = ClusterTuneApiContract.NORMAL_MUTATIONS +
             setOf(ClusterTuneApi.Method.SET_APP_ASSIGNMENT, ClusterTuneApi.Method.CLEAR_APP_ASSIGNMENT)
         val REVISION_PATTERN = Regex("[0-9a-f]{16}")
+        val AUTO_TUNE = Regex("auto_?tune=(\\d{1,4})", RegexOption.IGNORE_CASE)
         const val MAX_TARGET_FPS = 1000
     }
 }
@@ -515,6 +565,12 @@ private fun validMaximums(cpu: CpuPolicyInfo): List<Int> =
 private fun validMinimums(cpu: CpuPolicyInfo): List<Int> =
     (cpu.supportedFrequencies + cpu.minimumCandidates).filter { it > 0 && it <= cpu.selectableMaxFreq }.distinct().sorted()
 private fun stockMinimum(cpu: CpuPolicyInfo): Int? = validMinimums(cpu).firstOrNull()
+/** Steps the short syntax snaps to; custom assignment maximums must also be real driver steps. */
+private fun cpuSteps(state: TunerState, forAssignment: Boolean): Map<Int, CpuSteps> = state.policies.associate { cpu ->
+    val maximums = validMaximums(cpu).let { values -> if (forAssignment) values.filter { it in cpu.supportedFrequencies } else values }
+    cpu.id to CpuSteps(maximums, validMinimums(cpu))
+}
+private fun gpuSteps(state: TunerState): List<Int>? = state.gpuPolicy?.let(::validGpuMaximums)
 private fun validGpuMaximums(gpu: GpuPolicyInfo): List<Int> =
     (gpu.supportedFrequenciesHz.filter { it > 0 && it <= gpu.selectableMaxFrequencyHz } + gpu.observedMaxFrequencyHz).filter { it > 0 }.distinct().sorted()
 private fun ints(values: List<Int>) = JsonArray(values.map(::JsonPrimitive))
