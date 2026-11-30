@@ -38,7 +38,7 @@ There is no permission to declare or request. The first call asks the user to al
 | --- | --- |
 | `ClusterTuneApi` | `VERSION` (1), `PACKAGE`, `AUTHORITY`, `URI`, frequency units, `PATH_*`/`URI_*` notification URIs |
 | `ClusterTuneApi.Resource` | `STATE`, `TUNING`, `PROFILE`, `APP`, `DEVICE`, `API` (also the shortcut method names) |
-| `ClusterTuneApi.Method` | `STATE_GET`, `TUNING_GET`, `TUNING_SET`, `PROFILE_LIST`, `PROFILE_APPLY`, `APP_LIST`, `APP_SET`, `APP_CLEAR`, `DEVICE_GET`, `API_INFO` |
+| `ClusterTuneApi.Method` | `STATE_GET`, `TUNING_GET`, `TUNING_SET`, `PROFILE_LIST`, `PROFILE_APPLY`, `APP_LIST`, `APP_SET`, `APP_CLEAR`, `DEVICE_GET`, `API_INFO`, and `REQUEST` for a whole [request object](API#request-objects) |
 | `ClusterTuneApi.Extra` | `API_VERSION`, `IF_REVISION` |
 | `ClusterTuneApi.Result` | Reply keys: `API_VERSION`, `OK`, `CODE`, `MESSAGE`, `DATA` |
 | `ClusterTuneApi.ErrorCode` | Every `code` value, including `ACCESS_DENIED`, `ACCESS_PENDING`, `CONFLICT`, `AMBIGUOUS_PROFILE` |

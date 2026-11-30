@@ -81,6 +81,11 @@ public final class ClusterTuneApi {
         public static final String APP_CLEAR = "app.clear";
         /** Policies, frequency steps, governors and GPU. Shortcut: {@code device}. */
         public static final String DEVICE_GET = "device.get";
+        /**
+         * {@code arg}: a whole request as one JSON object, {@code {"method": "...", "arg": "..." | {...},
+         * "if_revision": "...", "api_version": 1}}. An alternative to passing method, arg and extras separately.
+         */
+        public static final String REQUEST = "request";
     }
 
     /** Optional request extras for provider calls. */

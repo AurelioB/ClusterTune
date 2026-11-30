@@ -16,6 +16,7 @@ Example values come from an AYN Odin 3 (CPU policies 0 and 6, Adreno GPU). Yours
 | [`app.clear`](#appclear) | | package | yes |
 | [`device.get`](#deviceget) | `device` | — | |
 | [`api.info`](#apiinfo) | `api` | — | |
+| [`request`](#request) | | a whole request as a JSON object | as the request |
 
 Methods that read live or saved CPU/GPU values (`state.get`, `tuning.get`) and all CPU/GPU changes fail with `unavailable` while the privileged host cannot be used; `profile.list` and `device.get` still answer with what they can, plus `available: false`.
 
@@ -309,7 +310,7 @@ An empty governor list means the governor cannot be changed through the API. The
 
 ## api.info
 
-The API version, method names, shortcuts, units, extras and notification URIs. It reads nothing from the device. Shortcut: `api`.
+The API version, method names, shortcuts, the request method, units, extras and notification URIs. It reads nothing from the device. Shortcut: `api`.
 
 ```sh
 clustertune api
@@ -325,6 +326,7 @@ contentResolver.call(uri, "api.info", null, null)
               "app.list", "app.set", "app.clear", "device.get"],
   "shortcuts": {"state": "state.get", "tuning": "tuning.get", "profile": "profile.list",
                 "app": "app.list", "device": "device.get", "api": "api.info"},
+  "request_method": "request",
   "cpu_frequency_unit": "kHz",
   "gpu_frequency_unit": "Hz",
   "extras": ["api_version", "if_revision"],
@@ -334,3 +336,17 @@ contentResolver.call(uri, "api.info", null, null)
 ```
 
 Like every method, it needs access: an app or ADB that has not been allowed is asked first.
+
+---
+
+## request
+
+Runs a whole request sent as one JSON object; see [Request objects](API#request-objects). The reply is the requested method's reply.
+
+```sh
+clustertune --request '{"method":"profile.apply","arg":"medium","if_revision":"7e5f24cdc5c80ef4"}'
+echo '{"method":"tuning"}' | adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune --request -
+```
+```kotlin
+contentResolver.call(uri, "request", """{"method":"app.set","arg":"com.example.game medium"}""", null)
+```

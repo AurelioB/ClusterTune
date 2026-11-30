@@ -16,10 +16,38 @@ class ClusterTuneCliTest {
 
     private data class Run(val status: Int, val out: String, val err: String)
 
-    private fun run(vararg args: String, reply: String = """{"ok":true,"code":"ok","data":{}}""", transport: CliTransport = Recording(reply)): Run {
+    private fun run(vararg args: String, reply: String = """{"ok":true,"code":"ok","data":{}}""", transport: CliTransport = Recording(reply), stdin: String = ""): Run {
         val out = StringBuilder()
         val err = StringBuilder()
-        return Run(runCli(args.toList(), transport, out, err), out.toString(), err.toString())
+        return Run(runCli(args.toList(), transport, out, err) { stdin }, out.toString(), err.toString())
+    }
+
+    @Test fun `a request object is sent whole, from an argument or stdin, and its reply is formatted by its method`() {
+        val body = """{"method":"tuning","api_version":1}"""
+        val inline = Recording("""{"ok":true,"code":"ok","data":{"revision":"7e5f24cdc5c80ef4","profile":null,"cpu":[],"gpu":null}}""")
+        val result = run("--request", body, transport = inline)
+        assertEquals(CliExit.OK, result.status)
+        assertEquals(listOf(Triple("request", body, null)), inline.calls)
+        assertTrue(result.out, result.out.contains("Revision  7e5f24cdc5c80ef4"))
+        val fromStdin = Recording("""{"ok":true,"code":"ok","data":{}}""")
+        assertEquals(CliExit.OK, run("--request", "-", "--json", transport = fromStdin, stdin = "  $body\n").status)
+        assertEquals(listOf(Triple("request", body, null)), fromStdin.calls)
+        listOf(listOf("--request", body, "state"), listOf("--request", body, "--if-revision", "0123456789abcdef"), listOf("--request"))
+            .forEach { args -> assertEquals(args.toString(), CliExit.USAGE, run(*args.toTypedArray()).status) }
+        assertEquals(CliExit.USAGE, run("--request", "-", stdin = " ").status)
+    }
+
+    @Test fun `with --json every failure is one JSON object on stdout`() {
+        val usage = run("frobnicate", "--json")
+        assertEquals(CliExit.USAGE, usage.status)
+        assertEquals("", usage.err)
+        val usageReply = Json.parseToJsonElement(usage.out) as JsonObject
+        assertEquals("false", usageReply["ok"].toString())
+        assertEquals("\"usage_error\"", usageReply["code"].toString())
+        assertEquals("{}", usageReply["data"].toString())
+        val unreachable = run("state", "--json", transport = { _, _, _ -> throw CliUnreachable("ClusterTune did not answer") })
+        assertEquals(CliExit.UNREACHABLE, unreachable.status)
+        assertEquals("\"unreachable\"", (Json.parseToJsonElement(unreachable.out) as JsonObject)["code"].toString())
     }
 
     @Test fun `commands are method names with a space, dotted names or a bare resource`() {

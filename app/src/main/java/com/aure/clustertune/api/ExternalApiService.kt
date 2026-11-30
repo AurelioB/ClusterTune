@@ -76,7 +76,18 @@ internal data class ExternalApiResponse(
 
 /** Parsing and complete target validation are separate from the backend's mutating methods. */
 internal class ExternalApiService(private val backend: ExternalApiBackend) {
-    suspend fun execute(name: String, arg: String?, extras: Map<String, Any?> = emptyMap()): ExternalApiResponse = try {
+    /** Runs a method, or the [ClusterTuneApi.Method.REQUEST] wrapper whose argument is a whole request object. */
+    suspend fun execute(name: String, arg: String?, extras: Map<String, Any?> = emptyMap()): ExternalApiResponse {
+        if (name != ClusterTuneApi.Method.REQUEST) return executeMethod(name, arg, extras)
+        val request = try {
+            parseRequestObject(arg, extras)
+        } catch (invalid: IllegalArgumentException) {
+            return ExternalApiResponse(false, ClusterTuneApi.ErrorCode.INVALID_ARGUMENT, invalid.message ?: "Invalid request")
+        }
+        return executeMethod(request.method, request.arg, request.extras)
+    }
+
+    private suspend fun executeMethod(name: String, arg: String?, extras: Map<String, Any?>): ExternalApiResponse = try {
         val method = ClusterTuneApiContract.canonicalMethod(name)
         val ifRevision = parseExtras(method ?: name, extras)
         if (method == null) {
@@ -601,6 +612,7 @@ private fun apiInfo() = buildJsonObject {
     put("api_version", ClusterTuneApi.VERSION)
     put("methods", strings(ClusterTuneApiContract.METHODS))
     put("shortcuts", buildJsonObject { ClusterTuneApiContract.SHORTCUTS.forEach { (resource, method) -> put(resource, method) } })
+    put("request_method", ClusterTuneApi.Method.REQUEST)
     put("cpu_frequency_unit", ClusterTuneApi.CPU_FREQUENCY_UNIT)
     put("gpu_frequency_unit", ClusterTuneApi.GPU_FREQUENCY_UNIT)
     put("extras", strings(listOf(ClusterTuneApi.Extra.API_VERSION, ClusterTuneApi.Extra.IF_REVISION)))

@@ -5,6 +5,7 @@ import com.aure.clustertune.api.contract.ClusterTuneApi
 import com.aure.clustertune.api.contract.ClusterTuneApi.ErrorCode
 import com.aure.clustertune.api.contract.ClusterTuneApi.Method
 import java.math.BigDecimal
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -12,6 +13,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Sends one API request and returns the complete JSON reply (`ok`, `code`, `message`, `data`). */
 internal fun interface CliTransport {
@@ -31,13 +34,21 @@ internal object CliExit {
 
 internal sealed interface CliCommand {
     data object Help : CliCommand
-    data class Call(val method: String, val arg: String? = null, val expectedRevision: String? = null, val json: Boolean = false) : CliCommand
+    /** [display] is the method whose reply format applies; it differs from [method] for request objects. */
+    data class Call(
+        val method: String,
+        val arg: String? = null,
+        val expectedRevision: String? = null,
+        val json: Boolean = false,
+        val display: String = method,
+    ) : CliCommand
 }
 
 internal class CliUsageError(message: String) : Exception(message)
 
 internal val CLI_USAGE = """
     Usage: clustertune RESOURCE VERB [ARGS] [--json]     (or RESOURCE alone for its read verb)
+           clustertune --request JSON|- [--json]         (a whole request object; - reads it from stdin)
 
       state                              What is applied now and why (state get)
       tuning                             Saved settings and their revision (tuning get)
@@ -60,8 +71,9 @@ internal val CLI_USAGE = """
     (maximums down, minimums up). stock resets a frequency, default resets a governor.
 
     Options:
-      --json             Print the raw JSON reply
+      --json             Print the raw JSON reply; errors are printed as JSON too
       --if-revision REV  Only apply if the saved settings still have revision REV (profile apply, tuning set)
+      --request JSON     Send {"method": ..., "arg": ..., "if_revision": ...} instead of a command; - reads stdin
 
     Exit status: 0 ok, 1 API error, 2 usage error, 3 access denied or waiting for approval,
     4 ClusterTune did not answer. The first command asks on the device to allow ADB shell.
@@ -69,10 +81,11 @@ internal val CLI_USAGE = """
 
 private val READ_METHODS = setOf(Method.API_INFO, Method.STATE_GET, Method.TUNING_GET, Method.PROFILE_LIST, Method.APP_LIST, Method.DEVICE_GET)
 
-/** Parses command-line arguments; throws [CliUsageError]. */
-internal fun parseCliArgs(args: List<String>): CliCommand {
+/** Parses command-line arguments; [readStdin] supplies `--request -`. Throws [CliUsageError]. */
+internal fun parseCliArgs(args: List<String>, readStdin: () -> String = { "" }): CliCommand {
     var json = false
     var revision: String? = null
+    var request: String? = null
     val words = mutableListOf<String>()
     var index = 0
     while (index < args.size) {
@@ -81,11 +94,21 @@ internal fun parseCliArgs(args: List<String>): CliCommand {
             arg == "--json" -> json = true
             arg == "--if-revision" -> revision = args.getOrNull(++index) ?: throw CliUsageError("--if-revision needs a revision")
             arg.startsWith("--if-revision=") -> revision = arg.substringAfter('=')
+            arg == "--request" -> request = args.getOrNull(++index) ?: throw CliUsageError("--request needs a JSON object, or - to read it from stdin")
+            arg.startsWith("--request=") -> request = arg.substringAfter('=')
             arg == "-h" || arg == "--help" -> return CliCommand.Help
             arg.startsWith("--") -> throw CliUsageError("Unknown option $arg")
             else -> words += arg
         }
         index++
+    }
+    if (request != null) {
+        if (words.isNotEmpty() || revision != null) {
+            throw CliUsageError("--request replaces the command and --if-revision; put if_revision inside the request object")
+        }
+        val body = (if (request == "-") readStdin() else request).trim()
+        if (body.isEmpty()) throw CliUsageError("--request needs a JSON object")
+        return CliCommand.Call(Method.REQUEST, body, json = json, display = requestedMethod(body) ?: Method.REQUEST)
     }
     val first = words.firstOrNull() ?: return CliCommand.Help
     if (first == "help") return CliCommand.Help
@@ -122,12 +145,27 @@ internal fun parseCliArgs(args: List<String>): CliCommand {
     return CliCommand.Call(method, arg, revision, json)
 }
 
-/** Runs one command; returns the exit status. */
-internal fun runCli(args: List<String>, transport: CliTransport, out: Appendable, err: Appendable): Int {
+/** The canonical method named in a request object, for formatting its reply; null if unreadable (ClusterTune reports why). */
+private fun requestedMethod(body: String): String? = runCatching {
+    val name = ((Json.parseToJsonElement(body) as? JsonObject)?.get("method") as? JsonPrimitive)?.contentOrNull
+    name?.let(ClusterTuneApiContract::canonicalMethod)
+}.getOrNull()
+
+/** Runs one command; returns the exit status. With `--json`, stdout is always one JSON object. */
+internal fun runCli(
+    args: List<String>,
+    transport: CliTransport,
+    out: Appendable,
+    err: Appendable,
+    readStdin: () -> String = { "" },
+): Int {
+    // Known before parsing, so even a usage error is reported as JSON.
+    val json = "--json" in args
     val command = try {
-        parseCliArgs(args)
+        parseCliArgs(args, readStdin)
     } catch (usage: CliUsageError) {
-        err.appendLine("clustertune: ${usage.message}").appendLine("Run clustertune help for usage.")
+        if (json) out.appendLine(cliError(CLI_USAGE_ERROR, usage.message).toString())
+        else err.appendLine("clustertune: ${usage.message}").appendLine("Run clustertune help for usage.")
         return CliExit.USAGE
     }
     if (command == CliCommand.Help) {
@@ -138,7 +176,8 @@ internal fun runCli(args: List<String>, transport: CliTransport, out: Appendable
     val reply = try {
         transport.call(command.method, command.arg, command.expectedRevision)
     } catch (unreachable: CliUnreachable) {
-        err.appendLine("clustertune: ${unreachable.message}")
+        if (json) out.appendLine(cliError(CLI_UNREACHABLE, unreachable.message).toString())
+        else err.appendLine("clustertune: ${unreachable.message}")
         return CliExit.UNREACHABLE
     }
     if (command.json) {
@@ -151,7 +190,7 @@ internal fun runCli(args: List<String>, transport: CliTransport, out: Appendable
         err.appendLine("clustertune: $code: ${reply.str("message") ?: "the request failed"}")
         return exitFor(reply)
     }
-    out.append(formatReply(command.method, data))
+    out.append(formatReply(command.display, data))
     return CliExit.OK
 }
 
@@ -159,6 +198,19 @@ private fun exitFor(reply: JsonObject): Int = when {
     reply.bool("ok") == true -> CliExit.OK
     reply.str("code") in setOf(ErrorCode.ACCESS_DENIED, ErrorCode.ACCESS_PENDING) -> CliExit.ACCESS
     else -> CliExit.API_ERROR
+}
+
+/** CLI-only codes, for failures before ClusterTune answered; printed only with `--json`. */
+internal const val CLI_USAGE_ERROR = "usage_error"
+internal const val CLI_UNREACHABLE = "unreachable"
+
+/** The same shape as an API reply, so `--json` output can always be parsed the same way. */
+private fun cliError(code: String, message: String?) = buildJsonObject {
+    put(ClusterTuneApi.Result.API_VERSION, ClusterTuneApi.VERSION)
+    put(ClusterTuneApi.Result.OK, false)
+    put(ClusterTuneApi.Result.CODE, code)
+    put(ClusterTuneApi.Result.MESSAGE, message)
+    put(ClusterTuneApi.Result.DATA, JsonObject(emptyMap()))
 }
 
 internal fun formatReply(method: String, data: JsonObject): String = when (method) {

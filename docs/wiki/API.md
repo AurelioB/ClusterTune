@@ -82,6 +82,31 @@ Clients should ignore reply fields they do not know; new ones may be added withi
 
 Unknown extras, other versions, or `if_revision` on other methods fail with `invalid_argument` or `unsupported_version`. Read methods take no argument.
 
+### Request objects
+
+Instead of separate method, argument and extras, a whole request can be sent as one JSON object through the method `request`, with the object as its argument:
+
+```json
+{"method": "tuning.set", "arg": "cpu6.max=2.4GHz gpu.max=600", "if_revision": "7e5f24cdc5c80ef4"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `method` | Required. Any method or shortcut, for example `profile.apply` or `tuning` |
+| `arg` | The argument as a string. For `tuning.set` and `app.set` it may also be a JSON object (the JSON settings or assignment) |
+| `if_revision` | Optional, as the extra |
+| `api_version` | Optional, as the extra |
+
+The request runs exactly as if its fields were passed separately, and the reply is that method's reply. Unknown fields, a nested `request`, or `if_revision` passed as a separate extra fail with `invalid_argument`. It works in every entry point:
+
+```sh
+echo '{"method":"profile.apply","arg":"medium"}' | adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune --request -
+adb shell 'am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method request --es arg '\''{"method":"tuning"}'\'''
+```
+```kotlin
+contentResolver.call(uri, "request", """{"method":"tuning.set","arg":{"cpu":[{"id":6,"max_khz":2246400}]}}""", null)
+```
+
 ## Errors
 
 | Code | Meaning | `data` |
