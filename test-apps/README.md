@@ -35,7 +35,7 @@ on a worker thread until you answer. The result contains the actual UID and `sta
 Change or remove the decision under **App access** in ClusterTune's Settings and run it again.
 
 For provider-surface checks, pass `--es operation NAME`. Supported probe operations are `call`
-(default, `get_api_info` only), `query`, `getType`, `getStreamTypes`, `insert`, `bulkInsert`,
+(default, `api.info` only), `query`, `getType`, `getStreamTypes`, `insert`, `bulkInsert`,
 `update`, `delete`, `applyBatch`, `openFile`, `openAssetFile`, `openTypedAssetFile`, `canonicalize`,
 `uncanonicalize`, and `refresh`. A caller that is not allowed is denied without a dialog; Android may
 return null for the failed MIME lookup (`no_data`). An allowed caller can use discovery; all
@@ -54,5 +54,5 @@ adb shell am start -W -n com.aure.clustertune.fixture.api/com.aure.clustertune.t
 adb shell am start -W -S -n com.aure.clustertune.fixture.api/com.aure.clustertune.testapps.ApiProbeActivity --es operation plugin_fire
 ```
 
-Use `adb -s SERIAL` when multiple devices are attached. See [the API guide](../docs/external-api.md)
-for client code, supported operations and ADB shortcuts.
+Use `adb -s SERIAL` when multiple devices are attached. See the [API documentation](https://github.com/AurelioB/ClusterTune/wiki/API)
+for client code, methods and the command line.
