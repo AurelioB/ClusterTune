@@ -1,125 +1,165 @@
 # API overview
 
-ClusterTune's external API (version 1) lists and applies profiles, reads what is applied and why, changes the saved CPU/GPU settings, reads the device's capabilities, and manages per-app assignments. It adds no service, timer or polling loop to ClusterTune, shows no toast, and does not open the app.
+ClusterTune's external API (version 1) lets other apps, scripts and automations apply profiles, change the CPU/GPU settings, read what is applied and why, look up the device's frequency steps, and manage per-app settings. It adds no background service, timer or polling to ClusterTune, shows no toast, and does not open the app.
 
-- Provider authority: `com.aure.clustertune.api`, URI `content://com.aure.clustertune.api`
-- JSON frequencies: CPU in integer **kHz**, GPU in integer **Hz**. The [short settings syntax](#short-settings-syntax) uses MHz by default.
-- Every name and value is defined in the [contract library](Java-Library).
+At a glance:
+
+- One provider, `content://com.aure.clustertune.api`, reached with `ContentResolver.call(uri, method, arg, extras)`.
+- Methods are named `resource.verb` (`profile.apply`); a resource alone (`profile`) runs its read method.
+- Arguments are short strings (`medium`, `cpu6.max=2.4GHz gpu.max=600`); replies carry JSON.
+- No permission to request: the user allows each caller once, like a root manager.
+- All names and values are constants in the [contract library](Java-Library).
 
 ## Ways in
 
-| Entry point | Who uses it | Details |
+| Entry point | For | Details |
 | --- | --- | --- |
-| `ContentResolver.call(uri, method, arg, extras)` | Android apps | [Java library](Java-Library) |
-| `clustertune` command line | ADB from a computer | [Command line](Command-Line) |
-| `adb shell content call …` | ADB, firmware with Android's `content` command | [Raw ADB commands](#raw-adb-commands) |
-| `adb shell am broadcast … ShellApiReceiver …` | ADB, every firmware (the command line uses it) | [Raw ADB commands](#raw-adb-commands) |
+| `ContentResolver.call(…)` | Android apps | [Java library](Java-Library) |
+| `clustertune` command line | Computers over ADB | [Command line](Command-Line) |
+| `adb shell content call …` | ADB on firmware with Android's `content` command | [Raw ADB commands](#raw-adb-commands) |
+| `adb shell am broadcast …` | ADB on any firmware (the command line uses it) | [Raw ADB commands](#raw-adb-commands) |
 | Locale/Tasker action plugin | Tasker, MacroDroid, Automate | [Tasker plugin](Tasker-Plugin) |
 
-All of them run the same code: method names, arguments, validation, errors and replies are identical. Calls from every entry point are serialized together.
+They all run the same code, so method names, arguments, validation, errors and replies are identical. Requests from all of them are applied one at a time.
 
-## Access
+## Concepts
 
-There is no Android permission to request. ClusterTune identifies each caller and asks the user once, like Magisk or KernelSU ask about root:
+| Resource | What it is |
+| --- | --- |
+| **tuning** | The CPU/GPU settings ClusterTune keeps applied: limits, minimums and governors per CPU policy, plus the GPU limit and governor. Applying a profile or changing values updates the tuning, and ClusterTune restores it whenever an app assignment, the sleep profile or Auto Tune ends. |
+| **state** | What is actually applied right now, and who applied it. It differs from the tuning while an app assignment, the sleep profile or Auto Tune is active. |
+| **profile** | A named set of values (bundled, your own, or Stock). Applying one copies it into the tuning. |
+| **app** | Per-app assignments: a profile, custom values or an Auto Tune target that ClusterTune applies while that app is visible. |
+| **device** | The hardware's CPU policies, supported frequency steps, governors and GPU. |
 
-- **ClusterTune itself and root (UID 0)** are always allowed; root could change the clocks directly anyway.
-- **Apps** (identified by their Binder UID) and **ADB** (as "ADB shell") are asked the first time: "Allow *App* to control ClusterTune?". The call that raised the question waits for the answer (60 seconds; 45 seconds through `am broadcast`) and then runs or fails with `access_denied`. Other calls from the same caller while the question is open, and a call whose question went unanswered, fail with `access_pending` without running.
-- **Automation apps** are asked when they first add a ClusterTune plugin action (see [Tasker plugin](Tasker-Plugin)).
-- Android does not let a background app open a dialog, so unless ClusterTune is on screen the question arrives as a high-importance notification; tapping it opens the dialog.
-
-Every decision is listed under **Settings → App access**, where it can be switched or removed (asked again next time); ADB is always listed first, so it can be allowed before its first command. Decisions are checked on every call and recorded in History. Several apps sharing one UID are allowed if any of them is allowed. Package names, claimed UIDs, URI grants and extras cannot grant access.
-
-The provider's other entry points (`query`, `insert`, files, batches, MIME types…) expose nothing: callers that are not allowed get a `SecurityException` without being asked, allowed ones `UnsupportedOperationException`.
+CPU policies are groups of cores that share frequency controls. They are identified by an ID such as `0` or `6`; read the IDs from `device.get` rather than assuming them.
 
 ## Methods
 
-Methods are named `resource.verb`. A resource name alone runs its read method.
-
 | Resource | Methods | Shortcut |
 | --- | --- | --- |
-| `state`: what is applied right now and why | `state.get` | `state` |
-| `tuning`: the saved CPU/GPU settings ClusterTune applies and restores | `tuning.get`, `tuning.set` | `tuning` |
-| `profile`: saved profiles | `profile.list`, `profile.apply` | `profile` |
-| `app`: per-app assignments | `app.list`, `app.set`, `app.clear` | `app` |
-| `device`: CPU policies, frequency steps, governors, GPU | `device.get` | `device` |
-| `api`: version and discovery | `api.info` | `api` |
+| `state` | `state.get` | `state` |
+| `tuning` | `tuning.get`, `tuning.set` | `tuning` |
+| `profile` | `profile.list`, `profile.apply` | `profile` |
+| `app` | `app.list`, `app.set`, `app.clear` | `app` |
+| `device` | `device.get` | `device` |
+| `api` | `api.info` | `api` |
 
-**One rule connects every entry point:** the command line uses the method name with a space, and its remaining words are the argument:
+The shortcut is the resource name alone, standing for its read method. The command line uses the same names with a space, and its remaining words become the argument:
 
 ```text
-clustertune profile apply medium      =  method "profile.apply", arg "medium"
-clustertune tuning                    =  method "tuning" (shortcut for "tuning.get"), no arg
+clustertune profile apply medium   →  method "profile.apply", arg "medium"
+clustertune tuning                 →  method "tuning" (= "tuning.get"), no arg
 ```
 
-See [API methods](API-Methods) for every method's argument, reply and examples.
+Every method's argument, reply and examples: [API methods](API-Methods).
 
-### Tuning, state and profiles
+## Requests
 
-- **tuning** is what ClusterTune keeps applied: the "normal" settings it restores after an app assignment, the sleep profile or Auto Tune ends. Applying a profile or changing values (`profile.apply`, `tuning.set`) changes the saved tuning and applies it.
-- **state** is what is actually applied now, which can differ from tuning while an app assignment, the sleep profile or Auto Tune is active. It also says who applied it.
-- A **profile** is a named set of values; applying it copies it into the tuning. `tuning.get` names the profile when the tuning still matches it.
+A request is a **method**, an optional **argument** string and optional **extras**:
+
+| Extra | Type | Meaning |
+| --- | --- | --- |
+| `api_version` | Int | Optional; only `1` is accepted. Pass it to fail clearly against a future, incompatible API |
+| `if_revision` | String | Optional, for `profile.apply` and `tuning.set`: apply only if the saved tuning still has this revision ([Conditional writes](#conditional-writes)) |
+
+Read methods take no argument. Arguments are limited to 32,768 characters. Unknown extras, another `api_version`, or `if_revision` on a method that doesn't take it fail with `invalid_argument` or `unsupported_version` before anything runs.
 
 ## Replies
 
-Every call returns the same fields: a `Bundle` from `ContentResolver.call`, or one JSON object from `am broadcast` and the command line's `--json`.
+Every call returns the same fields: as a `Bundle` from `ContentResolver.call`, or as one JSON object from `am broadcast` and the command line's `--json`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `api_version` | Int | `1` |
 | `ok` | Boolean | Whether the call succeeded |
-| `code` | String | `ok` or an [error code](#errors) |
-| `message` | String | Explanation on failure, for people; do not parse it |
-| `data` | String (JSON object) | The result; on failure `{}` or failure details |
+| `code` | String | `ok`, or an [error code](#errors) |
+| `message` | String | On failure, an explanation for people; don't parse it |
+| `data` | String (JSON object) | The result; on failure `{}` or details listed below |
 
-Clients should ignore reply fields they do not know; new ones may be added within version 1.
+For example, a failed `profile.apply underclock` on an Odin 3:
 
-### Extras
+```json
+{
+  "api_version": 1,
+  "ok": false,
+  "code": "ambiguous_profile",
+  "message": "\"underclock\" matches several profiles: Small Underclock, Medium Underclock, Large Underclock. Use more of the name or the ID.",
+  "data": {"matches": [
+    {"id": "bundled_cq8725s_small", "name": "Small Underclock"},
+    {"id": "bundled_cq8725s_medium", "name": "Medium Underclock"},
+    {"id": "bundled_cq8725s_large", "name": "Large Underclock"}
+  ]}
+}
+```
 
-| Extra | Type | Meaning |
-| --- | --- | --- |
-| `api_version` | Int | Optional; only `1` is accepted |
-| `if_revision` | String | Optional, for `profile.apply` and `tuning.set`: apply only if the saved tuning still has this revision (see [Conditional writes](#conditional-writes)) |
-
-Unknown extras, other versions, or `if_revision` on other methods fail with `invalid_argument` or `unsupported_version`. Read methods take no argument.
+New reply fields may appear within version 1; ignore the ones you don't know.
 
 ## Errors
 
-| Code | Meaning | `data` |
+| Code | Meaning | What to do |
 | --- | --- | --- |
-| `access_denied` | The user denied this app or ADB | |
-| `access_pending` | The user has not answered yet, or the question expired | |
-| `unknown_method` | No such method; the message lists them | |
-| `invalid_argument` | Bad argument or extra; nothing was changed | |
-| `unsupported_version` | `api_version` other than 1 | |
-| `profile_not_found` | No profile matches; the message lists the names | |
-| `ambiguous_profile` | Several profiles match a name | `matches`: `[{id, name}]` |
-| `unsupported` | Not supported on this device or in this state (for example GPU tuning without a GPU, or an Auto Tune assignment while Auto Tune is off) | |
-| `unavailable` | The privileged host cannot be used | `reason`, `execution_method`, `host_error` |
-| `conflict` | `if_revision` no longer matches; nothing was written | `revision`: the current one |
-| `apply_failed` | Writing to the hardware failed; the host rolled back | |
-| `superseded` | A newer request replaced this one, possibly after the hardware was written | |
-| `persistence_failed` | The hardware was written, but the saved tuning could not be stored | |
-| `operation_failed` | Any other failure | |
-| `response_too_large` | A read reply exceeded 262,144 characters | |
+| `access_denied` | The user denied this caller | Ask the user to allow it under **Settings → App access** in ClusterTune |
+| `access_pending` | The user hasn't answered the access question yet, or it expired | Ask the user to answer ClusterTune's notification or dialog, then retry |
+| `invalid_argument` | Bad argument or extra; nothing ran | Fix the request; `message` says what is wrong |
+| `unknown_method` | No such method | `message` lists the valid ones |
+| `unsupported_version` | `api_version` other than 1 | — |
+| `profile_not_found` | No profile matches the name or ID | `message` lists the profile names |
+| `ambiguous_profile` | A name matches several profiles; `data.matches` lists them as `{id, name}` | Use more of the name, or the ID |
+| `unsupported` | Not possible on this device or right now, for example GPU settings without GPU tuning, or an Auto Tune assignment while Auto Tune is off | — |
+| `unavailable` | ClusterTune can't reach its privileged host; `data` has `reason`, `execution_method` and `host_error` | See the reasons below |
+| `conflict` | `if_revision` no longer matches; nothing was written. `data.revision` is the current one | Re-read `tuning.get` and decide again |
+| `apply_failed` | Writing the hardware failed, and the host rolled back | Retry, or check ClusterTune's History |
+| `superseded` | A newer request replaced this one, possibly after the hardware was written | Read `state.get` and `tuning.get` |
+| `persistence_failed` | The hardware was written, but the tuning could not be saved | Read `tuning.get` before retrying |
+| `operation_failed` | Anything else | `message` explains |
+| `response_too_large` | A reply exceeded 262,144 characters | — |
 
-`unavailable` reasons: `no_execution_method` (neither PServer nor root works), `host_unavailable` (a method was found, but the privileged host could not be started or queried; `host_error` says why when known) and `no_cpu_policies`. Read `state.get` and `tuning.get` after `superseded` or `persistence_failed`. Validation errors never reach the hardware; failed writes use the host's existing rollback and verification. Work after a successful write (History, the Quick Settings tile) never turns that success into a failure.
+`unavailable` reasons:
+
+- `no_execution_method`: neither PServer nor root works; set up ClusterTune first.
+- `host_unavailable`: a method was found, but the privileged host couldn't be started or queried; `host_error` says why when known. Retrying after a few seconds often works.
+- `no_cpu_policies`: the host found no tunable CPU policies.
+
+Invalid requests never reach the hardware. Failed writes use the host's own rollback and verification. Work after a successful write (History, the Quick Settings tile) never turns that success into a failure.
 
 ## Short settings syntax
 
-`tuning.set` and `app.set` accept settings like:
+`tuning.set` and `app.set` take settings like these:
 
 ```text
 cpu6.max=2.4GHz gpu.max=600 cpu.gov=schedutil cpu0.min=stock
 ```
 
-- Settings are `TARGET.FIELD=VALUE`, separated by spaces or commas (commas avoid quoting through `adb shell`).
-- Targets: `cpuN` (a policy ID from `device.get`), `cpu` (every policy; a `cpuN` setting overrides it) and `gpu`.
-- Fields: `max`, `min` (CPU only) and `gov` (also `governor`).
-- Frequencies are **MHz** unless they carry a unit: `2.4GHz`, `2400`, `2400MHz`, `2400000kHz` and `2400000000Hz` are the same.
-- `stock` selects the Stock maximum, or the Stock (automatic) minimum; `default` releases a governor override.
-- Frequencies **snap to a supported step: maximums down, minimums up**, so a requested ceiling is never exceeded and a requested floor never undercut. Values beyond the range use the last step. Every moved value is reported in the reply's `adjusted` list, for example `{"setting": "gpu.max", "requested": "600", "applied_hz": 525000000}` (`applied_khz` for CPU).
+Each setting is `TARGET.FIELD=VALUE`; separate them with spaces or commas (commas save quoting through `adb shell`).
 
-The short form is translated into the JSON form below and validated the same way. JSON values are exact: they must be supported steps, in kHz or Hz, and `null` stands for `stock`/`default`:
+| Part | Values |
+| --- | --- |
+| Target | `cpuN` for one CPU policy (IDs from `device.get`), `cpu` for every policy, `gpu` |
+| Field | `max`, `min` (CPU only), `gov` (or `governor`) |
+| Frequency | A number in **MHz**, or with a unit: `2.4GHz`, `2400`, `2400MHz`, `2400000kHz` and `2400000000Hz` are the same |
+| Reset | `stock` for a frequency (the Stock maximum, or the automatic Stock minimum); `default` for a governor |
+
+A `cpuN` setting overrides `cpu` for that policy, in any order. Each setting may appear once.
+
+**Frequencies snap to a supported step:** maximums down and minimums up, so a ceiling you set is never exceeded and a floor never undercut. Values beyond the supported range use the nearest end of it. Every moved value is reported in the reply's `adjusted` list:
+
+```json
+"adjusted": [{"setting": "gpu.max", "requested": "600", "applied_hz": 525000000}]
+```
+
+(`applied_khz` for CPU settings.)
+
+| You write | On an Odin 3 this sets |
+| --- | --- |
+| `cpu6.max=2.4GHz` | CPU 6 maximum 2246.4 MHz (snapped down from 2400) |
+| `cpu0.min=1GHz` | CPU 0 minimum 1152 MHz (snapped up from 1000) |
+| `cpu.gov=schedutil cpu0.gov=default` | `schedutil` on every policy except CPU 0, which returns to its default governor |
+| `gpu.max=stock` | The GPU's Stock maximum |
+
+### JSON form
+
+Both methods also accept JSON, where values are exact: supported steps in kHz (CPU) or Hz (GPU), with `null` for `stock`/`default`. The short form is translated into this and validated the same way.
 
 ```json
 {
@@ -128,43 +168,76 @@ The short form is translated into the JSON form below and validated the same way
 }
 ```
 
-JSON rules: at least one setting; at most 64 CPU entries; no duplicate or unknown policies or fields; minimum not above maximum; governors must be listed by `device.get`. Arguments are limited to 32,768 characters.
+Rules: at least one setting, at most 64 CPU entries, no duplicate or unknown policies or fields, minimum not above maximum, governors from `device.get`.
 
 ## Profile names
 
-`profile.apply` and `app.set` accept a profile ID, its exact name ignoring case (`medium underclock`), or a unique start of the name or of one of its words (`medium`, `large u`, `stock`). Several matches fail with `ambiguous_profile` and list them; nothing is guessed. Apps should store profile IDs, because users can rename profiles.
+`profile.apply` and `app.set` accept a profile's ID, its exact name ignoring case (`medium underclock`), or a unique start of the name or of one of its words (`medium`, `large u`, `stock`). If several profiles match, the call fails with `ambiguous_profile` and lists them; nothing is guessed.
+
+Names are handy when typing. Apps should store IDs, since users can rename profiles.
 
 ## Conditional writes
 
-`tuning.get` returns a `revision` of the saved tuning. Pass it as `if_revision` to `profile.apply` or `tuning.set`, and ClusterTune compares it under the lock that serializes every apply: if anything changed the saved tuning since, the call fails with `conflict` (and the current `revision` in `data`) instead of writing. This makes a retry after a lost reply safe: if the first call succeeded, the retry fails with `conflict` rather than applying twice.
+`tuning.get` returns a `revision` that identifies the saved tuning. Pass it as `if_revision` to `profile.apply` or `tuning.set`, and ClusterTune checks it under the same lock that serializes every apply: if anything changed the tuning in the meantime, the call fails with `conflict` (with the current `revision` in `data`) instead of writing.
 
-`tuning.set` is always conditional on the saved tuning it was built from, even without `if_revision`, so concurrent changes are never silently overwritten.
+This also makes retries safe. If a reply was lost and the first call did go through, the retry fails with `conflict` instead of applying twice.
+
+`tuning.set` is always conditional on the tuning it was built from, even without `if_revision`, so it never silently overwrites a concurrent change.
+
+## Access
+
+There is no Android permission to request. ClusterTune identifies every caller and asks the user once, the way Magisk or KernelSU ask about root.
+
+- **ClusterTune itself and root** are always allowed (root could change the clocks directly anyway).
+- **Apps** (identified by their Binder UID, not by anything they claim) and **ADB** (as "ADB shell") are asked the first time they call: **Allow … to control ClusterTune?**
+  - The call that raised the question waits for the answer, up to 60 seconds (45 through `am broadcast`), then runs or fails with `access_denied`.
+  - Other calls from the same caller in the meantime, and a call whose question went unanswered, fail with `access_pending` without running.
+  - Android doesn't let a background app open a dialog, so unless ClusterTune is on screen the question arrives as a notification; tapping it opens the dialog.
+- **Automation apps** are asked when they first add a ClusterTune plugin action (see [Tasker plugin](Tasker-Plugin)).
+
+The user sees every decision under **Settings → App access** and can switch it or remove it (the caller is asked again next time). ADB is always listed first, so it can be allowed before its first command. Decisions are checked on every call. Apps that share a UID are allowed if any of them is.
+
+The provider's other entry points (`query`, `insert`, files, batches, MIME types…) expose nothing: callers that aren't allowed get a `SecurityException` without being asked, and allowed ones get `UnsupportedOperationException`.
 
 ## Change notifications
 
-Instead of polling, register a `ContentObserver` on `content://com.aure.clustertune.api` with `notifyForDescendants = true`. Notifications carry no data: re-read with the matching method.
+Instead of polling, register a `ContentObserver` on `content://com.aure.clustertune.api` with `notifyForDescendants = true`. Notifications carry no data; re-read with the matching method.
 
-| URI | Signalled when | Re-read with |
+| URI | Fires when | Re-read with |
 | --- | --- | --- |
-| `…/state` | Any successful apply (manual, API, app assignment, sleep, boot), or Auto Tune starting, stopping or changing target. Individual Auto Tune steps and firmware changes are not signalled. | `state.get` |
+| `…/state` | Any successful apply (manual, API, app assignment, sleep, boot), or Auto Tune starting, stopping or changing target. Individual Auto Tune steps and changes made by the firmware itself are not signalled. | `state.get` |
 | `…/tuning` | The saved tuning changes | `tuning.get` |
 | `…/profile` | A profile is created, edited, deleted or reordered | `profile.list` |
 | `…/app` | An app assignment changes, or the Auto Tune setting is switched | `app.list` |
 
-Observing needs no approval; the signals only say that something changed.
+Observing needs no approval: the signals only say that something changed. See [Watching for changes](Java-Library#watching-for-changes) for code.
 
 ## Raw ADB commands
 
-The [command line](Command-Line) is the convenient way. The raw forms are useful in scripts that already parse JSON:
+The [command line](Command-Line) is the comfortable way to use ADB. The raw forms below suit scripts that already handle JSON or Bundles.
+
+Android's `content` command (missing on some firmware, such as the AYN Odin 3):
 
 ```sh
-# Android's content command
 adb shell content call --uri content://com.aure.clustertune.api --method profile.apply --arg medium
 adb shell content call --uri content://com.aure.clustertune.api --method tuning.set --arg 'cpu6.max=2.4GHz,gpu.max=600' --extra if_revision:s:7e5f24cdc5c80ef4
-
-# Broadcast entry point (works where content is missing, for example on the AYN Odin 3)
-adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method state
-adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method tuning.set --es arg 'cpu6.max=2.4GHz,gpu.max=600'
 ```
 
-`content` prints `Result: Bundle[…]`. `am broadcast` prints `Broadcast completed: result=-1, data="{…}"` (`result=1` on an API failure), where `data` is the reply object. Neither command's exit status reflects API failures; check `ok`. The broadcast receiver only accepts senders holding `android.permission.DUMP` (ADB, root, the system); Android does not say which of them sent it, so every broadcast call uses the ADB shell decision.
+It prints `Result: Bundle[{…}]`.
+
+The broadcast entry point, which every firmware has:
+
+```sh
+adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method state
+adb shell am broadcast -n com.aure.clustertune/.api.ShellApiReceiver --es method tuning.set --es arg 'cpu6.max=2.4GHz,gpu.max=600' --es if_revision 7e5f24cdc5c80ef4
+```
+
+It prints `Broadcast completed: result=-1, data="{…}"`, where `data` is the reply object and `result` is `1` on an API failure. Only senders holding `android.permission.DUMP` (ADB, root and the system) can reach this receiver, and since Android doesn't say which of them sent a broadcast, every broadcast call uses the ADB shell access decision.
+
+Neither command's exit status reflects API failures; check `ok` (the command line's exit status does).
+
+## Compatibility
+
+- Method names, argument formats, reply keys and error codes never change within API version 1.
+- New methods, reply fields and error codes may be added; treat unknown codes as failures.
+- Send `api_version: 1` if you'd rather fail clearly than talk to a future incompatible version.

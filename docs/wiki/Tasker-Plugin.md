@@ -1,67 +1,78 @@
 # Tasker plugin
 
-ClusterTune is a standard Locale/Tasker action plugin, so automation apps that support these plugins can apply profiles, change CPU/GPU values, manage per-app assignments and read the current settings. It works with Tasker, MacroDroid, Automate and others that implement the same protocol.
+ClusterTune is a standard Locale/Tasker action plugin. Automation apps that support these plugins (Tasker, MacroDroid, Automate and others) can apply profiles, change CPU/GPU settings, set up per-app settings and read what is currently applied.
 
 ## Actions
 
-| Action | Setting | Runs |
+| Action | Setting | Same as |
 | --- | --- | --- |
-| **Apply profile** | A profile name or ID; the screen lists your profiles | [`profile.apply`](API-Methods#profileapply) |
-| **Set CPU/GPU values** | [Short settings](API#short-settings-syntax), for example `cpu6.max=2400 gpu.max=600` | [`tuning.set`](API-Methods#tuningset) |
-| **Assign an app** | The package, then a profile or settings, for example `com.example.game medium` | [`app.set`](API-Methods#appset) |
+| **Apply profile** | A profile name or ID; the screen also lists your profiles to pick from | [`profile.apply`](API-Methods#profileapply) |
+| **Set CPU/GPU values** | [Short settings](API#short-settings-syntax), such as `cpu6.max=2400 gpu.max=600` | [`tuning.set`](API-Methods#tuningset) |
+| **Assign an app** | The package, then a profile or settings, such as `com.example.game medium` | [`app.set`](API-Methods#appset) |
 | **Remove an app assignment** | A package name | [`app.clear`](API-Methods#appclear) |
 | **Read current settings** | Nothing | [`state.get`](API-Methods#stateget) |
 
-Settings may contain the automation app's variables, for example `%profile` or `cpu6.max=%ceiling`; Tasker replaces them before each run. Frequencies are MHz unless they carry a unit, and snap to the nearest supported step, exactly as in the API.
+Settings can use your automation app's variables, such as `%profile` or `cpu6.max=%ceiling`; Tasker fills them in before each run. Numbers are MHz unless they carry a unit, and snap to the nearest supported frequency step, just like in the API. Not sure which steps your device has? Run `ct device` from the [command line](Command-Line#examples), or look at a profile's sliders in ClusterTune.
 
 ## Adding an action
 
-**Tasker:** in a task, tap **+** → **Plugin** → **ClusterTune**, then the pencil next to *Configuration*.
-**MacroDroid:** add an action → **Third party plugins** (or **Plugins**) → **ClusterTune**.
-**Automate:** add a **Plug-in action** block, choose **ClusterTune**, then **Configure**.
+- **Tasker:** in a task, tap **+** → **Plugin** → **ClusterTune**, then the pencil next to *Configuration*.
+- **MacroDroid:** add an action, choose the Locale/Tasker plugin action, then **ClusterTune**.
+- **Automate:** add a **Plug-in action** block, choose **ClusterTune**, then **Configure**.
 
-The first time an automation app opens ClusterTune's screen, ClusterTune asks **Allow *Tasker* to control ClusterTune?** Android tells ClusterTune which app opened the screen, so it knows whom it is allowing. After **Allow**, pick an action, fill in the setting, and tap **Save**. The automation app shows a summary such as *Apply profile: Medium Underclock*.
+The first time an automation app opens ClusterTune's screen, ClusterTune asks **Allow *Tasker* to control ClusterTune?** (Android tells ClusterTune which app opened the screen, so it knows exactly whom it's allowing.) Tap **Allow**, pick an action, fill in the setting and tap **Save**. The automation app then shows a summary such as *Apply profile: Medium Underclock*.
+
+To check an action, run it once from the automation app: the change shows up immediately in ClusterTune, and **Read current settings** returns the result in `%ct_data`.
 
 ## Results
 
-Each run returns local variables:
+Each run sets these local variables:
 
 | Variable | Value |
 | --- | --- |
 | `%ct_ok` | `true` or `false` |
 | `%ct_code` | `ok`, or an [error code](API#errors) such as `unavailable` or `access_denied` |
-| `%ct_message` | The error message; empty on success |
-| `%ct_data` | The reply data as JSON: for **Read current settings** the live settings (see [`state.get`](API-Methods#stateget)); for changes the applied values and any `adjusted` snapping |
+| `%ct_message` | What went wrong; empty on success |
+| `%ct_data` | The reply data as JSON: the live settings for **Read current settings** (see [`state.get`](API-Methods#stateget)), or the applied values and any snapped settings for changes |
 
-On failure the action also sets `%errmsg` and reports an error to the automation app, so Tasker's *Continue Task After Error* option applies. Tasker waits up to 15 seconds for the result. Automation apps that do not support plugin results still run the action.
+On failure the action also sets `%errmsg` and reports an error, so Tasker's *Continue Task After Error* option works as usual. Tasker waits up to 15 seconds for the result. Automation apps that don't support plugin results still run the action; they just don't get the variables.
 
-In Tasker, JSON fields can be read directly, for example `%ct_data.profile.name` after **Read current settings**.
-
-## Access and security
-
-- An automation app must be allowed once, in the plugin screen. A denied app sees "not allowed" there and cannot configure actions.
-- When allowed, ClusterTune stores a random key for that app inside each saved action; you never see or copy it. Plugin actions arrive as broadcasts that do not identify their sender, so the key proves an action was configured by the app you allowed.
-- **Settings → App access** controls the app at any time: switching it off makes its actions fail with `access_denied` immediately, switching it on again restores them. **Remove** forgets the app and its key: old actions fail until you open and save them again, which asks again.
-- Every run is recorded in ClusterTune's History as `External API · Plugin · App`.
+Tasker can read JSON fields straight from a variable, such as `%ct_data.profile.name` after **Read current settings**.
 
 ## Examples
 
-**Small underclock on low battery (Tasker):**
-1. Profile: *State → Power → Battery Level* 0–25.
+**Underclock harder on low battery (Tasker)**
+1. Profile: *State → Power → Battery Level*, 0 to 25.
 2. Task: *Plugin → ClusterTune → Apply profile*, setting `small`.
 3. Exit task: *Plugin → ClusterTune → Apply profile*, setting `medium`.
 
-**Choose the profile from a variable:** set `%profile` to `large` in an earlier action, then use *Apply profile* with the setting `%profile`.
+**Cap the GPU while charging:** profile *State → Power → Source: Any*; task *Set CPU/GPU values* with `gpu.max=600`; exit task *Set CPU/GPU values* with `gpu.max=stock`.
 
-**Cap the GPU while charging:** *State → Power → Source: Any*, task *Set CPU/GPU values* with `gpu.max=600`; exit task `gpu.max=stock`.
+**Pick the profile from a variable:** set `%profile` to `large` earlier in the task, then use *Apply profile* with the setting `%profile`.
 
 **Show what is applied:** *Read current settings*, then *Alert → Flash* with `%ct_data.profile.name`.
 
-**Per-game settings without keeping Tasker busy:** use *Assign an app* once (`com.example.game large`). ClusterTune then applies and restores those settings itself whenever the game is visible, the same as setting it up in ClusterTune's app-profile dialog.
+**Handle errors:** enable *Continue Task After Error* on the ClusterTune action, then *If* `%ct_ok ~ false` → *Flash* `%ct_message`.
 
-**Handle errors:** enable *Continue Task After Error* on the ClusterTune action, then `If %ct_ok ~ false` → *Flash* `%ct_message`.
+**Per-game settings:** you don't need a Tasker profile that watches the game. Use *Assign an app* once (`com.example.game large`), and ClusterTune itself applies those settings whenever the game is visible and restores yours afterwards, the same as its own app-profile dialog.
 
-## Compatibility notes
+## Access and security
 
-- The plugin implements the Locale plugin protocol with Tasker's extensions (variable replacement, result variables, completion signal, requested timeout). It has been verified with a Locale-protocol test host; please report problems with a specific automation app in the [issues](https://github.com/AurelioB/ClusterTune/issues).
-- ClusterTune's privileged setup (PServer or root) must work. Without it, changes fail with `unavailable`.
+- An automation app is allowed once, in the plugin screen. A denied app sees "not allowed" there and can't configure actions.
+- Once it's allowed, ClusterTune stores a random key for that app inside every action it saves. You never see or copy it. Plugin actions arrive as broadcasts that don't say who sent them, so the key proves an action was set up by the app you allowed.
+- **Settings → App access** in ClusterTune controls the app at any time. Switching it off makes its actions fail with `access_denied` straight away; switching it on again brings them back. **Remove** forgets the app and its key, so its existing actions fail until you open and save them again (which asks again).
+- Profiles and CPU/GPU settings applied through the plugin appear in ClusterTune's History as *External API · Plugin · Tasker* (with your automation app's name).
+
+## Troubleshooting
+
+| You see | What to do |
+| --- | --- |
+| "Tasker is not allowed to control ClusterTune" in the plugin screen | Allow it under **Settings → App access** in ClusterTune, then edit the action again |
+| `%ct_code` is `access_denied` and the message says the action was set up before access was reset | The app was removed from App access; open the action and save it again |
+| `%ct_code` is `unavailable` | ClusterTune's PServer or root setup isn't working; check it in ClusterTune |
+| `%ct_code` is `invalid_argument` | The setting is malformed or names an unknown policy or governor; `%ct_message` says which |
+| An *Assign an app* action works, but nothing changes in the game | App detection must be running: open ClusterTune once, and check *App detection* in **Read current settings** (`%ct_data.app_detection.connected`) |
+
+## Compatibility
+
+The plugin implements the Locale plugin protocol with Tasker's extensions: variable replacement, result variables, the completion signal and a requested timeout. It has been verified with a Locale-protocol test host. If it misbehaves in a particular automation app, please [open an issue](https://github.com/AurelioB/ClusterTune/issues) naming the app and its version.

@@ -1,6 +1,6 @@
 # Command line
 
-ClusterTune contains a `clustertune` command line for ADB. It needs no root and no setup on the device beyond allowing ADB once, and nothing is left behind when ClusterTune is uninstalled.
+ClusterTune comes with a `clustertune` command line for ADB. There's nothing to install on the device, it needs no root, and it disappears when ClusterTune is uninstalled.
 
 ```sh
 adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune help
@@ -8,88 +8,24 @@ adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune help
 
 ## Setup
 
-1. Install ClusterTune and open it once. From then on ClusterTune keeps the launcher at `/sdcard/Android/data/com.aure.clustertune/files/clustertune`, refreshed whenever the app starts (also after updates and reboots).
-2. Enable USB or wireless debugging and connect with `adb`.
-3. Run any command. The first one asks on the device: **Allow ADB shell to control ClusterTune?** Tap the notification, then **Allow**; the waiting command then finishes. To skip the question, switch on **ADB shell** under **Settings → App access** beforehand.
+1. **Install ClusterTune and open it once.** From then on ClusterTune keeps the launcher at `/sdcard/Android/data/com.aure.clustertune/files/clustertune` and refreshes it whenever it starts, including after updates and reboots.
+2. **Connect with ADB** (USB or wireless debugging).
+3. **Run a command.** The first one asks on the device: **Allow ADB shell to control ClusterTune?** Tap the notification, then **Allow**, and the waiting command finishes. To skip the question, switch on **ADB shell** under **Settings → App access** beforehand.
 
-On your computer, an alias makes commands short:
+The path is long, so give it a short name on your computer:
 
 ```sh
+# Linux, macOS (bash, zsh)
 alias ct='adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune'
-ct profile apply medium
+```
+```powershell
+# Windows PowerShell
+function ct { adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune @args }
 ```
 
-Add `-s SERIAL` after `adb` when several devices are connected.
+The rest of this page uses `ct`. With several devices connected, put `-s SERIAL` after `adb`.
 
-## Commands
-
-Commands are the [API methods](API-Methods) with a space instead of the dot, and a resource alone runs its read command. The dotted form (`profile.apply`) works too.
-
-| Command | Does |
-| --- | --- |
-| `state` | What is applied now, and who applied it |
-| `tuning` | The saved settings and their revision |
-| `tuning set SETTING...` | Change part of the saved settings and apply them |
-| `profile` | List profiles |
-| `profile apply NAME` | Apply a profile by name or ID |
-| `app` | List per-app assignments |
-| `app set PACKAGE PROFILE` | Apply a profile while an app is visible |
-| `app set PACKAGE SETTING...` | Apply custom values while an app is visible |
-| `app set PACKAGE autotune=FPS` | Let Auto Tune hold FPS while an app is visible |
-| `app clear PACKAGE` | Remove an app's assignment |
-| `device` | CPU policies, frequency steps, governors, GPU |
-| `api` | API version, methods and shortcuts |
-| `help` | Usage |
-
-`state get`, `tuning get`, `profile list`, `app list`, `device get` and `api info` are the same as the bare resource.
-
-Settings use the [short syntax](API#short-settings-syntax): `cpu6.max=2.4GHz gpu.max=600 cpu.gov=schedutil cpu0.min=stock`. Frequencies are MHz unless they carry a unit, and snap to the nearest supported step (maximums down, minimums up); each snapped value is printed. Profile names match by a [unique start of a word](API#profile-names), so `medium`, `large u` and `stock` work, and names with spaces need no quotes.
-
-### Options
-
-| Option | Effect |
-| --- | --- |
-| `--json` | Print the raw reply object instead of the summary. Failures before ClusterTune answers are printed as the same kind of object, with `code` `usage_error` or `unreachable`, so stdout is always one JSON object |
-| `--if-revision REV` | For `profile apply` and `tuning set`: apply only if the saved settings still have revision `REV` (from `tuning`); otherwise fail with `conflict` |
-| `-h`, `--help` | Usage |
-
-### Exit status
-
-| Status | Meaning |
-| --- | --- |
-| 0 | Success |
-| 1 | API error; `clustertune: CODE: message` on stderr (or the reply object on stdout with `--json`) |
-| 2 | Usage error; the request was not sent (`usage_error` with `--json`) |
-| 3 | ADB access denied, or waiting for approval |
-| 4 | ClusterTune did not answer: not installed, never opened, or no reply in time (`unreachable` with `--json`) |
-
-## Examples
-
-Output from an AYN Odin 3; `com.example.game` stands for any installed app.
-
-### See what is going on
-
-```text
-$ ct state
-Profile        Medium Underclock
-CPU 0          1996.8 MHz – 2227.2 MHz   walt
-CPU 6          1017.6 MHz – 2246.4 MHz   walt
-GPU            max 1100 MHz   msm-adreno-tz
-Applied by     normal: Medium Underclock
-Auto Tune      off
-App detection  connected
-
-$ ct tuning
-Profile   Medium Underclock
-CPU 0     min stock · max 2227.2 MHz · gov default
-CPU 6     min stock · max 2246.4 MHz · gov default
-GPU       max 1100 MHz · gov default
-Revision  7e5f24cdc5c80ef4
-```
-
-`state` shows live limits (they can differ from `tuning` while an app assignment, the sleep profile or Auto Tune is active). `tuning` shows what ClusterTune keeps applied otherwise.
-
-### Profiles
+## A quick tour
 
 ```text
 $ ct profile
@@ -106,9 +42,63 @@ Applied Medium Underclock
   GPU max 1100 MHz
 Revision 7e5f24cdc5c80ef4
 
-$ ct profile apply underclock
-clustertune: ambiguous_profile: "underclock" matches several profiles: Small Underclock, Medium Underclock, Large Underclock. Use more of the name or the ID.
+$ ct state
+Profile        Medium Underclock
+CPU 0          1996.8 MHz – 2227.2 MHz   walt
+CPU 6          1017.6 MHz – 2246.4 MHz   walt
+GPU            max 1100 MHz   msm-adreno-tz
+Applied by     normal: Medium Underclock
+Auto Tune      off
+App detection  connected
 ```
+
+Output from an AYN Odin 3. `state` shows the live limits, which can differ from your saved settings (`ct tuning`) while an app assignment, the sleep profile or Auto Tune is active.
+
+## Commands
+
+A command is an [API method](API-Methods) with a space instead of the dot. A resource on its own runs its read command, and the dotted form (`profile.apply`) works too.
+
+| Command | Does |
+| --- | --- |
+| `state` | Show what is applied now, and who applied it |
+| `tuning` | Show the saved settings and their revision |
+| `tuning set SETTING...` | Change part of the saved settings and apply them |
+| `profile` | List profiles |
+| `profile apply NAME` | Apply a profile by name or ID |
+| `app` | List per-app assignments |
+| `app set PACKAGE PROFILE` | Use a profile while an app is visible |
+| `app set PACKAGE SETTING...` | Use custom values while an app is visible |
+| `app set PACKAGE autotune=FPS` | Let Auto Tune hold an FPS target while an app is visible |
+| `app clear PACKAGE` | Remove an app's assignment |
+| `device` | Show CPU policies, frequency steps (MHz), governors and GPU |
+| `api` | Show the API version, methods and shortcuts |
+| `help` | Show usage |
+
+`state get`, `tuning get`, `profile list`, `app list`, `device get` and `api info` are the long forms of the bare resources.
+
+**Settings** use the [short syntax](API#short-settings-syntax): `cpu6.max=2.4GHz gpu.max=600 cpu.gov=schedutil cpu0.min=stock`. Numbers are MHz unless they carry a unit, and snap to the nearest supported step (maximums down, minimums up); the output lists every snapped value.
+
+**Profile names** match by a [unique start of a word](API#profile-names): `medium`, `large u` and `stock` all work, and names with spaces need no quotes (`ct profile apply Large Underclock`).
+
+### Options
+
+| Option | Effect |
+| --- | --- |
+| `--json` | Print the raw reply object instead of the summary. Failures that happen before ClusterTune answers are printed the same way, with `code` `usage_error` or `unreachable`, so scripts can always parse stdout (only `help` prints plain usage) |
+| `--if-revision REV` | For `profile apply` and `tuning set`: apply only if the saved settings still have revision `REV` (from `ct tuning`); otherwise fail with `conflict` |
+| `-h`, `--help` | Show usage |
+
+### Exit status
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | API error: `clustertune: CODE: message` on stderr, or the reply object on stdout with `--json` |
+| 2 | Usage error; nothing was sent (`usage_error` with `--json`) |
+| 3 | ADB access denied, or waiting for the user to answer |
+| 4 | ClusterTune didn't answer (`unreachable` with `--json`) |
+
+## Examples
 
 ### Frequencies and governors
 
@@ -133,18 +123,27 @@ Applied settings
   cpu6.max=2.3GHz snapped to 2246.4 MHz
   gpu.max=600 snapped to 525 MHz
 Revision 0ef8bb99a0bc1aca
+
+$ ct tuning
+Profile   custom values
+CPU 0     min stock · max 2227.2 MHz · gov default
+CPU 6     min stock · max 2246.4 MHz · gov default
+GPU       max 525 MHz · gov default
+Revision  0ef8bb99a0bc1aca
 ```
 
 More settings:
 
 ```sh
-ct tuning set cpu.gov=schedutil                # every CPU policy
-ct tuning set cpu0.min=1GHz cpu0.max=stock     # explicit floor, Stock ceiling
-ct tuning set cpu0.min=stock cpu.gov=default   # back to automatic floor and Default governors
-ct profile apply stock                          # everything back to Stock
+ct tuning set cpu.gov=schedutil                 # schedutil on every CPU policy
+ct tuning set cpu0.min=1GHz cpu0.max=stock      # a fixed floor, and the Stock ceiling
+ct tuning set cpu0.min=stock cpu.gov=default    # back to the automatic floor and default governors
+ct profile apply stock                           # everything back to Stock
 ```
 
-### Per-app assignments
+### Per-app settings
+
+`com.example.game` stands for any installed app.
 
 ```text
 $ ct app set com.example.game large
@@ -164,17 +163,34 @@ Assignment removed
 
 ### Scripts
 
-`--json` prints the full reply; combine it with the exit status:
+`--json` prints the complete reply, so the exit status and [jq](https://jqlang.org/) cover most needs:
 
 ```sh
-rev=$(adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune tuning --json | jq -r .data.revision)
-ct tuning set cpu6.max=2.4GHz --if-revision "$rev" || echo "settings changed meanwhile, re-read and retry"
+# Read the revision, then change settings only if nothing else changed them meanwhile
+rev=$(ct tuning --json | jq -r .data.revision)
+ct tuning set cpu6.max=2.4GHz --if-revision "$rev" || echo "Settings changed meanwhile: re-read and retry"
+
+# Name of the profile that is live right now (null for custom values)
+ct state --json | jq -r '.data.profile.name'
 ```
+
+## Troubleshooting
+
+| You see | What to do |
+| --- | --- |
+| `sh: /sdcard/…/clustertune: No such file or directory` (or similar) | ClusterTune hasn't run since it was installed: open it once |
+| `clustertune: ClusterTune did not answer…` (exit 4) | Make sure ClusterTune is installed and has been opened once |
+| The command waits, then exits 3 with `access_pending` | Answer the question on the device (it arrives as a notification), then run the command again |
+| `access_denied` (exit 3) | Allow **ADB shell** under **Settings → App access** |
+| `unavailable: No PServer or root execution method is available…` | Set up PServer or root in ClusterTune first |
+| `unavailable: The privileged host could not be reached…` | The privileged host may be restarting; try again after a few seconds. `--json` shows the details in `data.host_error` |
+| `ambiguous_profile` | Use more of the name, or the ID from `ct profile` |
+| Assignments don't take effect | Check `App detection` in `ct state`; open ClusterTune if it's disconnected |
 
 ## How it works
 
-The launcher is a three-line shell script. On every run it looks up ClusterTune's current APK with `pm path` and starts the command line from inside it with Android's `app_process`, as the ADB shell user. So the command line always matches the installed version, needs no root, and is deleted with the app (Android removes `Android/data/com.aure.clustertune` on uninstall).
+The launcher is a short shell script. On every run it looks up ClusterTune's current APK with `pm path` and starts the command line from inside that APK with Android's `app_process`, as the ADB shell user. That's why it always matches the installed version and needs no root. Android removes `Android/data/com.aure.clustertune` when ClusterTune is uninstalled, launcher included.
 
-Shared storage does not allow running files directly, hence `sh`. ADB's shell has no writable directory on its `PATH`, so a bare `adb shell clustertune` is not possible without root.
+Shared storage can't hold executables, hence the `sh` in front. ADB's shell also has no writable directory on its `PATH`, so a bare `adb shell clustertune` isn't possible without root.
 
-The command line sends each request through ClusterTune's broadcast entry point, which works even on firmware without Android's `content` command; the first-use question therefore waits up to 45 seconds. See [Raw ADB commands](API#raw-adb-commands) for calling the API without it.
+Requests go through ClusterTune's broadcast entry point, which works even on firmware without Android's `content` command; that's also why the first-use question waits up to 45 seconds here. [Raw ADB commands](API#raw-adb-commands) shows how to call the API directly.
