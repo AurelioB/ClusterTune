@@ -5,6 +5,13 @@ ClusterTune controls CPU frequency ranges, GPU frequency limits and frequency go
 > [!WARNING]
 > Changing CPU or GPU limits can affect stability, performance, temperature and battery life. Start with tested values and use **Stock** to restore normal limits.
 
+## Using the app
+
+| Page | Covers |
+| --- | --- |
+| [Auto Tune](Auto-Tune) | Targets, what Auto Tune changes, when it pauses or stops, and its requirements |
+| [How it works](How-It-Works) | Privileged access, app detection, ranges and governors, minimum-frequency protection, background activity, and History |
+
 ## Control ClusterTune from scripts, automations and apps
 
 ClusterTune has an external API. Pick the way in that suits you; they all reach the same methods, with the same arguments and results.

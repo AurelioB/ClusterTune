@@ -1,5 +1,9 @@
 **[Home](Home)**
 
+**Using the app**
+- [Auto Tune](Auto-Tune)
+- [How it works](How-It-Works)
+
 **External API**
 - [API overview](API)
 - [API methods](API-Methods)

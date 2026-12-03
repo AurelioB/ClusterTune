@@ -8,125 +8,135 @@
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Support_me_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/J3J518XVKR)
 
-ClusterTune controls CPU frequency ranges, GPU frequency limits, and supported frequency governors on Android handhelds.
+ClusterTune underclocks Android handhelds. Set a frequency range for each CPU cluster, cap the GPU, choose governors, and let profiles switch automatically for each game, while the screen is off, or from Quick Settings.
 
 > [!WARNING]
 > Changing CPU or GPU limits can affect stability, performance, temperature, and battery life. Start with tested values and use **Stock** to restore normal limits.
 
 > [!NOTE]
-> **Note for AYN users**
->
-> The AYN Thor performance overlay can incorrectly display **3.19 GHz** when the CPU drops below **1 GHz**. ClusterTune 1.3.0 and later keep lower frequencies available under light load, making this display bug more noticeable. Check CPU-Z’s individual CPU readings before assuming underclocking has failed. See [issue #32](https://github.com/AurelioB/ClusterTune/issues/32) for details.
+> **AYN Thor performance overlay:** it can show **3.19 GHz** while the CPU is actually running below **1 GHz**. ClusterTune keeps low frequencies available under light load, so this firmware bug shows up often. Check CPU-Z's per-core readings before assuming underclocking has failed. See [issue #32](https://github.com/AurelioB/ClusterTune/issues/32).
 
 ## Why underclock?
 
-Lower CPU limits can reduce power use, heat, fan noise, and battery drain. Games limited by the GPU may also gain thermal or power headroom. Frequency limits do not undervolt the CPU. Profiles can also select a governor when the device exposes that option; leaving it at **Default** keeps the system governor.
+Lower CPU limits can reduce power use, heat, fan noise, and battery drain. Games limited by the GPU may also gain thermal or power headroom. Frequency limits don't undervolt the CPU.
 
 ## Features
 
-* Support for rooted Android 12+ devices through `su`
-* A two-handle slider for each CPU cluster, with an optional minimum and a maximum
-* Maximum frequency controls for supported GPUs
-* Optional CPU and GPU governors, using the choices reported by the device
-* Profiles that can be created, reordered, imported, and exported
-* Bundled presets and a Stock profile for supported processors
-* Automatic app profiles using saved profiles or custom frequency values across one or more displays
-* Per-app Auto Tune targets in a dedicated overlay tab, with a slider capped to the app display's current refresh mode, using SurfaceFlinger frame statistics and device load to lower available CPU/GPU ceilings safely
-* An Android API and ADB commands to list/apply profiles, read current limits, and set supported CPU/GPU controls
-* Quick Settings access to pick, tune, or cycle profiles
-* A left edge gesture that opens profile controls over the current app
-* Optional profile automation after boot and while asleep
-* A history of automatic profile switches
+* **CPU frequency ranges:** a two-handle slider for each CPU cluster sets its minimum and maximum.
+* **GPU limit:** a maximum frequency for supported GPUs.
+* **Governors** for each CPU cluster and the GPU, wherever the device offers a choice.
+* **Profiles** you can create, reorder, import, and export. Supported processors come with bundled presets, and **Stock** undoes everything.
+* **App profiles:** a profile or custom values that apply while an app is on screen, on either screen of dual-screen devices.
+* **Sleep and boot:** a separate profile while the screen is off, and your last profile restored after a reboot.
+* **Quick access:** a Quick Settings tile, and an optional left-edge swipe that opens profiles over the current game.
+* **Auto Tune** (experimental): lowers clocks for as long as a game keeps a target frame rate.
+* **History** of profile changes and why they happened, shareable as a text file.
+* **External API:** control ClusterTune over ADB, from Tasker-style automation apps, or from other apps. Each one needs your approval.
+* **Update checks** against GitHub releases, if you want them.
 
 ## Compatibility
 
-Version 1.0 adds support for rooted devices, expanding compatibility beyond AYN and Retroid hardware.
+ClusterTune needs Android 12 or later and one of these ways to change frequencies:
 
 | Method | Devices |
 | --- | --- |
-| **PServer** | AYN and Retroid devices with the built in PServer service, except Odin 2 Mini |
-| **Root** | Any Android 12+ device with a working `su` shell |
+| **PServer** | AYN and Retroid devices with the built-in PServer service, except the Odin 2 Mini |
+| **Root** | Any device whose root manager provides `su` |
 
-Detection tries PServer first, then Root. The Odin 2 Mini must use Root. If neither method is available, tuning cannot be applied.
+ClusterTune tries PServer first, then root; you can change this in **Settings → Execution**. Without either, nothing can be tuned. Accessibility and Usage Access are not needed: app detection also runs through PServer or root.
 
-App detection uses Android task-change notifications inside the same privileged service. Automatic profiles, Auto Tune, the HUD, and app pickers do not require Accessibility or Usage Access. Detection checks visible apps after events, startup, reconnect, and screen/display changes; it does not continuously poll apps. Recent-app sorting reads the past week's history through PServer or Root when the app list is loaded or refreshed. See the [implementation and validation](docs/privileged-app-detection-2026-10-15.md).
+Bundled presets (Small, Medium, and Large Underclock) exist for these processors:
+
+| Processor | Found in, for example |
+| --- | --- |
+| QCS8550 (Snapdragon 8 Gen 2) | AYN Thor |
+| CQ8725S | AYN Odin 3 |
+| CQ7790S | Retroid Pocket Duo |
+
+On other devices, start from **Stock** and create your own profiles.
 
 ## Install
 
-Download [v1.3.0](https://github.com/AurelioB/ClusterTune/releases/tag/v1.3.0) and install `ClusterTune-v1.3.0.apk`.
+Download the APK from the [latest release](https://github.com/AurelioB/ClusterTune/releases/latest) and open it. Android may ask your browser or file manager for permission to install apps.
 
-Android may ask the browser or file manager for permission to install the APK. **Install downloaded updates** is separate and optional. It is only needed for updates installed from inside the app.
+To update from inside the app, use **Settings → Updates**. Turning on **Install downloaded updates** lets ClusterTune hand downloaded APKs to Android's installer.
 
-## Setup
+## Getting started
 
-Execution method detection runs on first launch. Approve the `su` request if Root is selected. Any missing access is listed with a shortcut to the correct Android settings page.
+1. **Open ClusterTune.** It looks for PServer, then root; approve the `su` request if your root manager asks.
+2. **Grant the access it lists:**
+   * **Overlay access** for the Quick Settings controls and the edge picker over games.
+   * **Notifications** for the status shown while overlays and automation run in the background. They share one notification, *ClusterTune is tuning your clusters*.
+3. **Apply a profile**, or tap **New profile** to make your own.
 
-| Access | Purpose |
-| --- | --- |
-| **Display over other apps** | Opens profile controls over the current app. |
-| **Notifications** | Keeps app profile and sleep automation active. |
+In the profile editor:
 
-Background features share one persistent **ClusterTune is tuning your clusters** notification. It remains while app detection, an overlay, the HUD, sleep monitoring, or boot restoration is active.
+* **Maximum handle:** caps the cluster. All the way right is **Stock**.
+* **Minimum handle:** sets a floor. All the way left is **Stock**, which keeps the system's automatic minimum.
+* **Governor** menus appear where the device offers a choice. **Default** keeps the system's governor.
+* **GPU:** has its own maximum slider.
 
-History records profile changes and the events that explain them: relevant app switches, sleep/wake, boot, Auto Tune start/stop, service connections, and failures. It uses the existing history entry limit, suppresses repeated identical failures until recovery, and adds no monitoring timer or extra hardware reads. **Share** exports the retained entries as a `.txt` file through Android's share sheet; the export is created only when requested.
+The **Stock** profile restores normal maximums, minimums, and governors.
 
-Other apps, scripts and automations can control ClusterTune through its external API, documented in the [wiki](https://github.com/AurelioB/ClusterTune/wiki): an [overview](https://github.com/AurelioB/ClusterTune/wiki/API), every [method](https://github.com/AurelioB/ClusterTune/wiki/API-Methods), the [command line](https://github.com/AurelioB/ClusterTune/wiki/Command-Line), the [Tasker plugin](https://github.com/AurelioB/ClusterTune/wiki/Tasker-Plugin) and the [Java library](https://github.com/AurelioB/ClusterTune/wiki/Java-Library). Like a root manager, ClusterTune asks "Allow *App* to control ClusterTune?" the first time an app, an automation app or ADB uses it, and remembers the answer under **App access** in Settings, where each can be allowed, denied or removed (asked again). Over ADB, the built-in command line takes commands such as `clustertune profile apply medium` or `clustertune tuning set cpu6.max=2.4GHz gpu.max=600` (run as `adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune …`) and is removed together with the app. Profiles can be named, and frequencies are given in MHz (or with a unit) and snap to the nearest supported step. Client developers can copy the dependency-free [contract file](api-contract/src/main/java/com/aure/clustertune/api/contract/ClusterTuneApi.java).
+## Automation
 
-Choose a bundled profile or create one. Drag either handle on a CPU slider to set its frequency range. Move the minimum handle fully left for **min: Stock**, which keeps the existing automatic floor behavior; move it right to choose an explicit minimum. Move the maximum handle fully right for **max: Stock**. The editor shows min above max, and profile cards show both ends when a minimum is set. The GPU keeps its maximum slider.
+* **App profiles:** in **Apps**, give an app a profile or custom values. ClusterTune applies them while the app is on screen and switches back when you leave. Anything an assignment leaves at Stock or Default follows your normal profile.
+* **Sleep and boot:** **Use sleep profile** and **Apply last profile after boot**, in **Settings → Automation**.
+* **Quick Settings tile:** choose what a tap does: quick tuner, profile picker, cycle profiles, or open the app. With Auto Tune enabled, it can also toggle the Performance HUD.
+* **Left-edge profile picker:** swipe in from the left edge to pick a profile for the current app. The handle's size, position, and opacity are adjustable.
+* **Auto Tune** (experimental): turn on **Enable autotune settings (experimental)** in Settings, then set a target FPS for an app in the overlay's **Auto Tune** tab. ClusterTune lowers CPU and GPU ceilings while the app holds that frame rate, and raises them as soon as it falls short. See [Auto Tune](https://github.com/AurelioB/ClusterTune/wiki/Auto-Tune) for how it works and its limits.
 
-CPU and GPU governor menus appear only where the device reports available governors. **Default** releases ClusterTune's governor override and restores the governor it found before that override, unless another privileged tool has since changed it. Ranges and governors are saved in profiles, custom app assignments, and profile exports, and follow sleep/wake and boot restoration. Older profiles keep Stock minimums (the existing automatic floor behavior) and default governors. While an assigned app is visible, a minimum left at **Stock** or a governor left at **Default** in its profile or custom values keeps the normal profile's minimum and governor; an inherited minimum above the app's maximum is not applied.
+## Scripts, automation apps, and other apps
 
-**Stock** restores the device's normal maximum frequencies, releases explicit CPU minimums, and restores owned governor overrides. See the [frequency range implementation and emulator checks](docs/frequency-ranges-governors-2026-10-23.md).
+ClusterTune has an external API. Use it from a computer over ADB, from automation apps such as Tasker, MacroDroid, or Automate, or from your own app:
 
-On compatible devices, manual CPU underclocks also protect the selected minimum frequency (or the lowest supported floor in Auto mode) against system services overwriting it. Protection requires a root-owned privileged host, supported CPU frequency controls, and access to manage their permissions; it is not restricted by device model or firmware fingerprint. Returning a cluster to a Stock maximum with an automatic minimum releases minimum write protection; an explicit minimum remains protected even at the Stock maximum. The system can then reapply its chosen minimum; devices without a service that does this retain the lowest supported floor until it is changed. ClusterTune does not replay a captured effective minimum, which could include a temporary boost. Closing the main window keeps the background services and protection active. Protection is released if the app process actually ends or the privileged host is explicitly stopped. If the privileged service is forcibly killed, its replacement recovers the original permissions when ClusterTune reconnects; reboot also resets them. Independent system boosts can still raise the effective minimum. Physical validation so far used an AYN Thor; see the [implementation and device test results](docs/minimum-frequency-research-2026-10-02.md#production-integration).
+```sh
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune profile apply medium
+adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune tuning set cpu.max=2GHz gpu.max=600
+```
 
-Fixed profiles have no background recovery poll. If firmware restores an owned minimum node's original writable permissions, the next intentional profile apply can reacquire it. Auto Tune samples FPS and applies clock changes in one loop only while enabled and running. Its privileged host keeps a separate session timeout for stalled-client cleanup; no recurring watchdog or timer thread runs while the host is idle or only a fixed profile is active. See the [permission repair and session timeout checks](docs/profile-reset-recovery-2026-10-15.md).
-
-Auto Tune is experimental and disabled by default. Turn on **Enable autotune settings (experimental)** in Settings to show the Auto Tune tab in app-profile dialogs and the overlay, and the Performance HUD option for the Quick Settings tile. Turning it off hides both options, closes an open HUD, stops active automatic tuning with the usual frequency restoration, and keeps saved Auto Tune assignments inactive until re-enabled. If the tile was set to the HUD, it opens the quick tuner while the option is disabled; re-enabling restores the saved HUD choice.
-
-For an app profile, open the overlay's **Auto Tune** tab and use the target slider to let ClusterTune search for lower maximum frequencies while that app owns the focused window. The slider follows the current refresh mode of the display hosting the app, so a device switching between 60 and 120 Hz never asks Auto Tune to chase frames the panel cannot present. Saved targets accept any positive FPS value for portability; at runtime ClusterTune uses the lower of that value and the app display's current refresh rate without rewriting the saved preference. The target is a performance floor, not a frame-rate limiter; for best efficiency, set the app's own frame-rate cap to the same value.
-
-Auto Tune establishes the saved normal profile's minimums and governors once when needed before starting. Its FPS loop writes only maximum-frequency ceilings and respects the effective minimums. On a confidently identified three-cluster topology it leaves the efficiency CPU policy at its assigned baseline and tunes the performance, prime, and GPU domains; ambiguous and one/two-policy devices keep every discovered CPU policy available. The FPS loop does not adjust minimum frequencies or governors. If an OEM performance mode holds a minimum above the selected ceiling, that domain may temporarily run pinned at the ceiling while it is busy. ClusterTune never requests a ceiling above the saved normal profile and restores only the maximum ceilings and permissions it still owns when the session ends. If an OEM restores a ceiling upward to a recognized hardware Stock value, Auto Tune stays active and its next normal tuning step can apply the complete adaptive envelope again; a lower, unknown, or permission-changing external override still stops the session. SurfaceFlinger frame statistics are required. Auto Tune bases its decisions on frame performance and CPU/GPU utilization; temperature readings remain observational, while the device's own thermal management controls protection and throttling.
-
-CPU and GPU ceilings are device-wide. In multi-window or multi-display use, the focused Auto Tune app owns the adaptive session; fixed assignments on other visible displays do not constrain that session. Applying a profile manually pauses Auto Tune for the current foreground ownership; it can start again after the focused app or its assignment changes.
-
-Auto Tune waits through static menus or loading screens that produce no fresh frames and resumes when rendering returns. It raises ceilings promptly when performance falls short, while checking reductions for regressions. Quick Settings shows the active profile or Auto Tune FPS target.
+Like a root manager, ClusterTune asks *Allow … to control ClusterTune?* the first time something uses it, and keeps your answers under **Settings → App access**. The [wiki](https://github.com/AurelioB/ClusterTune/wiki) has guides for the [command line](https://github.com/AurelioB/ClusterTune/wiki/Command-Line), the [Tasker plugin](https://github.com/AurelioB/ClusterTune/wiki/Tasker-Plugin), and [app developers](https://github.com/AurelioB/ClusterTune/wiki/Java-Library).
 
 ## Screenshots
 
+Taken on an AYN Odin 3.
+
 | Main app | Profile editor |
 | --- | --- |
-| <img src="docs/screenshots/main-app.png" alt="Main profiles view" width="420"> | <img src="docs/screenshots/profile-editor.png" alt="Profile editor" width="420"> |
+| <img src="docs/screenshots/main-app.png" alt="Profiles list with the live frequencies" width="420"> | <img src="docs/screenshots/profile-editor.png" alt="Profile editor with CPU range sliders and governor menus" width="420"> |
 
 | Quick tuner overlay | Settings |
 | --- | --- |
-| <img src="docs/screenshots/quick-tuner-overlay.png" alt="Quick tuner and profile picker" width="420"> | <img src="docs/screenshots/settings.png" alt="Settings view" width="420"> |
+| <img src="docs/screenshots/quick-tuner-overlay.png" alt="Quick tuner overlay opened from Quick Settings over the home screen" width="420"> | <img src="docs/screenshots/settings.png" alt="Settings" width="420"> |
 
-## Troubleshooting and support
+## Troubleshooting
 
-* No execution method found: confirm that PServer is available or that the root manager provides `su`, then run detection again from Settings.
-* Profile controls missing: check Display over other apps.
-* Assigned app not switching profiles: confirm its assignment, the selected PServer/Root execution method, and Notifications.
-* **App automation needs attention**: app detection could not connect to the privileged service. ClusterTune retries automatically. Check the execution method and background activity restrictions if it continues. History records connection and failure events; use **Share** to include them with an issue report.
-* Auto Tune stops while an app is open: check the Auto Tune status card. Some vendor builds do not expose usable SurfaceFlinger frame statistics or GPU telemetry; include the reported frame backend and error when filing an issue.
+* **No execution method found:** make sure PServer is available or that your root manager provides `su`, then run detection again from **Settings → Execution**.
+* **No profile controls over games:** allow **Overlay access**.
+* **An app doesn't switch profiles:** check its assignment in **Apps**, the execution method, and **Notifications**.
+* **App automation needs attention:** app detection lost its connection to PServer or root. ClusterTune retries on its own; if this keeps happening, check the execution method and Android's background restrictions for ClusterTune.
+* **Auto Tune stops while a game is open:** check its status card. Some firmware doesn't expose the frame statistics or GPU readings Auto Tune needs.
 
-For help, open a [GitHub issue](https://github.com/AurelioB/ClusterTune/issues) with your device model, Android version, execution method, and the relevant log details. Please do not include private data.
+For help, open a [GitHub issue](https://github.com/AurelioB/ClusterTune/issues) with your device model, Android version, and execution method. **History → Share** exports recent profile changes, connection events, and errors as a text file you can attach. Please leave out private data.
+
+[How ClusterTune works](https://github.com/AurelioB/ClusterTune/wiki/How-It-Works) explains app detection, minimum-frequency protection, and what runs in the background.
 
 ## Build and test
 
-Building uses the configured JDK 21 daemon toolchain and Android SDK 34 (the app targets Java 17 bytecode):
+Gradle provisions JDK 21 for its daemon; you need Android SDK 34. The app compiles to Java 17 bytecode.
 
 ```bash
-./gradlew :app:testDebugUnitTest
-./gradlew :app:lintDebug
-./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./gradlew :app:connectedDebugAndroidTest   # device tests; CI runs them on an API 31 emulator
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/`.
 
-The separate [letter test apps](test-apps/README.md) provide A, B, C, and D on black
-backgrounds for repeatable app-switching and two-screen tests. They are not included in
-ClusterTune. See the [physical-device test scenarios and results](docs/letter-app-device-tests-2026-10-15.md).
+| Module | Contents |
+| --- | --- |
+| `app` | ClusterTune |
+| `api-contract` | The external API's dependency-free Java contract |
+| `test-apps` | [Letter apps and an API test client](test-apps/README.md) for repeatable app-switching, dual-screen, and API tests; not part of ClusterTune |
 
 ## License and attribution
 
