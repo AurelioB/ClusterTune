@@ -8,7 +8,7 @@
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Support_me_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/J3J518XVKR)
 
-ClusterTune underclocks Android handhelds. Set a frequency range for each CPU cluster, cap the GPU, choose governors, and let profiles switch automatically for each game, while the screen is off, or from Quick Settings.
+ClusterTune underclocks Android gaming handhelds so they run cooler, quieter, and longer on a charge. Apply a ready-made profile or tune the CPU and GPU yourself, and let ClusterTune switch profiles for each game automatically.
 
 > [!WARNING]
 > Changing CPU or GPU limits can affect stability, performance, temperature, and battery life. Start with tested values and use **Stock** to restore normal limits.
@@ -18,150 +18,118 @@ ClusterTune underclocks Android handhelds. Set a frequency range for each CPU cl
 
 ## Why underclock?
 
-Lower CPU limits can reduce power use, heat, fan noise, and battery drain. Games limited by the GPU may also gain thermal or power headroom. Frequency limits don't undervolt the CPU.
+Many games don't need the full speed of a handheld's processor. Lowering the limits can reduce heat, fan noise, and battery drain, and games limited by the GPU may also gain thermal headroom. Underclocking doesn't undervolt the processor, and **Stock** puts everything back.
 
-## Features
+## What you can do
 
-* **CPU frequency ranges:** a two-handle slider for each CPU cluster sets its minimum and maximum.
-* **GPU limit:** a maximum frequency for supported GPUs.
-* **Governors** for each CPU cluster and the GPU, wherever the device offers a choice.
-* **Profiles** you can create, reorder, import, and export. Supported processors come with bundled presets, and **Stock** undoes everything.
-* **App profiles:** a profile or custom values that apply while an app is on screen, on either screen of dual-screen devices.
-* **Sleep and boot:** a separate profile while the screen is off, and your last profile restored after a reboot.
-* **Quick access:** a Quick Settings tile, and an optional left-edge swipe that opens profiles over the current game.
-* **Auto Tune** (experimental): lowers clocks for as long as a game keeps a target frame rate.
-* **History** of profile changes and why they happened, shareable as a text file.
-* **External API:** control ClusterTune over ADB, from Tasker-style automation apps, or from other apps. Each one needs your approval.
-* **Update checks** against GitHub releases, if you want them.
+* **Apply a profile:** start from the bundled Small, Medium, or Large Underclock profiles, or make your own.
+* **Set CPU speed ranges:** a two-handle slider for each CPU cluster (a group of cores) sets its lowest and highest speed.
+* **Cap the GPU** on supported devices.
+* **Choose governors,** which decide how the processor picks a speed within its range, wherever your device offers a choice.
+* **Switch automatically:** a profile for each game, a separate profile while the screen is off, and your last profile restored after a reboot.
+* **Change profiles mid-game** from a Quick Settings tile or by swiping in from the left edge.
+* **Try Auto Tune** (experimental): give a game a target frame rate, and ClusterTune keeps its clocks as low as that allows.
+* **Check History** to see when profiles changed and why.
+* **Automate it** with Tasker, MacroDroid, Automate, or ADB commands.
+* **Back up and share** profiles with import and export.
 
-## Compatibility
+## Does it work on my device?
 
-ClusterTune needs Android 12 or later and one of these ways to change frequencies:
+You need Android 12 or later, and either:
 
-| Method | Devices |
+* **An AYN or Retroid handheld.** ClusterTune uses the PServer service built into their firmware, so no root is needed. The exception is the Odin 2 Mini, which needs root.
+* **A rooted device.** Any root manager that provides `su` works.
+
+ClusterTune doesn't need Accessibility or Usage Access.
+
+Ready-made Small, Medium, and Large Underclock profiles are included for:
+
+| Device | Processor |
 | --- | --- |
-| **PServer** | AYN and Retroid devices with the built-in PServer service, except the Odin 2 Mini |
-| **Root** | Any device whose root manager provides `su` |
+| AYN Thor | QCS8550 (Snapdragon 8 Gen 2) |
+| AYN Odin 3 | CQ8725S |
+| Retroid Pocket Duo | CQ7790S |
 
-ClusterTune tries PServer first, then root; you can change this in **Settings → Execution**. Without either, nothing can be tuned. Accessibility and Usage Access are not needed: app detection also runs through PServer or root.
-
-Bundled presets (Small, Medium, and Large Underclock) exist for these processors:
-
-| Processor | Found in, for example |
-| --- | --- |
-| QCS8550 (Snapdragon 8 Gen 2) | AYN Thor |
-| CQ8725S | AYN Odin 3 |
-| CQ7790S | Retroid Pocket Duo |
-
-On other devices, start from **Stock** and create your own profiles.
+Other devices with the same processor usually get them too. On any other device, start from **Stock** and create your own profiles.
 
 ## Install
 
-Download the APK from the [latest release](https://github.com/AurelioB/ClusterTune/releases/latest) and open it. Android may ask your browser or file manager for permission to install apps.
+1. Download `ClusterTune-vX.Y.Z.apk` from the [latest release](https://github.com/AurelioB/ClusterTune/releases/latest).
+2. Open it. Android may ask your browser or file manager for permission to install apps.
 
-To update from inside the app, use **Settings → Updates**. Turning on **Install downloaded updates** lets ClusterTune hand downloaded APKs to Android's installer.
+Updating keeps your profiles and settings. ClusterTune can check for new versions itself: see **Settings → Updates**. To install them from the app, turn on **Install downloaded updates** there.
 
 ## Getting started
 
-1. **Open ClusterTune.** It looks for PServer, then root; approve the `su` request if your root manager asks.
-2. **Grant the access it lists:**
-   * **Overlay access** for the Quick Settings controls and the edge picker over games.
-   * **Notifications** for the status shown while overlays and automation run in the background. They share one notification, *ClusterTune is tuning your clusters*.
-3. **Apply a profile**, or tap **New profile** to make your own.
+1. **Open ClusterTune.** It looks for PServer, then root. Approve the `su` request if your root manager asks.
+2. **Allow the access it asks for:**
+   * **Overlay access** lets the Quick Settings controls and the edge picker appear over games.
+   * **Notifications** show a status notification while automation runs in the background.
+3. **Apply a profile** by tapping its circle, or tap **New profile** to make your own.
 
-In the profile editor:
+To edit a profile, tap its sliders icon:
 
-* **Maximum handle:** caps the cluster. All the way right is **Stock**.
-* **Minimum handle:** sets a floor. All the way left is **Stock**, which keeps the system's automatic minimum.
-* **Governor** menus appear where the device offers a choice. **Default** keeps the system's governor.
+* **Maximum handle:** caps the cluster's speed. All the way right is **Stock**.
+* **Minimum handle:** sets a speed floor. All the way left is **Stock**, which keeps the system's automatic minimum. Most profiles leave it there.
+* **Governor:** keep **Default** unless you know you want a different one.
 * **GPU:** has its own maximum slider.
 
-The **Stock** profile restores normal maximums, minimums, and governors.
+Not sure what to pick? If your device has the bundled profiles, start with **Medium Underclock**, play for a while, and adjust from there. **Stock** always undoes everything.
 
-## Automation
+## Automatic switching
 
-* **App profiles:** in **Apps**, give an app a profile or custom values. ClusterTune applies them while the app is on screen and switches back when you leave. Anything an assignment leaves at Stock or Default follows your normal profile.
-* **Sleep and boot:** **Use sleep profile** and **Apply last profile after boot**, in **Settings → Automation**.
-* **Quick Settings tile:** choose what a tap does: quick tuner, profile picker, cycle profiles, or open the app. With Auto Tune enabled, it can also toggle the Performance HUD.
-* **Left-edge profile picker:** swipe in from the left edge to pick a profile for the current app. The handle's size, position, and opacity are adjustable.
-* **Auto Tune** (experimental): turn on **Enable autotune settings (experimental)** in Settings, then set a target FPS for an app in the overlay's **Auto Tune** tab. ClusterTune lowers CPU and GPU ceilings while the app holds that frame rate, and raises them as soon as it falls short. See [Auto Tune](https://github.com/AurelioB/ClusterTune/wiki/Auto-Tune) for how it works and its limits.
+* **A profile for each game:** in **Apps**, choose a game and give it a profile or custom values. ClusterTune applies them while the game is on screen and switches back when you leave. On dual-screen devices, it follows the apps on both screens.
+* **Sleep profile:** in **Settings → Automation**, turn on **Use sleep profile** to save battery while the screen is off.
+* **After a reboot:** **Apply last profile after boot**, also in **Settings → Automation**.
+* **Quick Settings tile:** add it from **Settings → Quick access**, and choose what a tap does: open the quick tuner, pick a profile, cycle through profiles, or open the app.
+* **Left-edge picker:** turn on **Left-edge profile picker** in Settings, then swipe in from the left edge during a game. You can adjust the handle's size, position, and visibility.
 
-## Scripts, automation apps, and other apps
+### Auto Tune (experimental)
 
-ClusterTune has an external API. Use it from a computer over ADB, from automation apps such as Tasker, MacroDroid, or Automate, or from your own app:
+Turn on **Enable autotune settings (experimental)** in Settings, then set a target FPS for a game in its **Auto Tune** tab. ClusterTune lowers CPU and GPU limits while the game keeps that frame rate, and raises them as soon as it falls short. For the best results, also cap the game's frame rate at the same value. See [Auto Tune](https://github.com/AurelioB/ClusterTune/wiki/Auto-Tune) for details and limits.
 
-```sh
-adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune profile apply medium
-adb shell sh /sdcard/Android/data/com.aure.clustertune/files/clustertune tuning set cpu.max=2GHz gpu.max=600
-```
+## Automation apps and ADB
 
-Like a root manager, ClusterTune asks *Allow … to control ClusterTune?* the first time something uses it, and keeps your answers under **Settings → App access**. The [wiki](https://github.com/AurelioB/ClusterTune/wiki) has guides for the [command line](https://github.com/AurelioB/ClusterTune/wiki/Command-Line), the [Tasker plugin](https://github.com/AurelioB/ClusterTune/wiki/Tasker-Plugin), and [app developers](https://github.com/AurelioB/ClusterTune/wiki/Java-Library).
+ClusterTune works with automation apps such as Tasker, MacroDroid, and Automate, and with ADB commands from a computer. For example, you can apply a lighter profile when the battery runs low, or cap the GPU while charging.
+
+Nothing can control ClusterTune without your approval. The first time an app or ADB tries, ClusterTune asks *Allow … to control ClusterTune?*. You can change your answers any time in **Settings → App access**.
+
+Guides: [Tasker plugin](https://github.com/AurelioB/ClusterTune/wiki/Tasker-Plugin) · [ADB command line](https://github.com/AurelioB/ClusterTune/wiki/Command-Line) · [all guides](https://github.com/AurelioB/ClusterTune/wiki)
 
 ## Screenshots
 
 Taken on an AYN Odin 3.
 
-| Main app | Profile editor |
+| Profiles | Profile editor |
 | --- | --- |
 | <img src="docs/screenshots/main-app.png" alt="Profiles list with the live frequencies" width="420"> | <img src="docs/screenshots/profile-editor.png" alt="Profile editor with CPU range sliders and governor menus" width="420"> |
 
-| Quick tuner overlay | Settings |
+| Quick tuner over the home screen | Settings |
 | --- | --- |
 | <img src="docs/screenshots/quick-tuner-overlay.png" alt="Quick tuner overlay opened from Quick Settings over the home screen" width="420"> | <img src="docs/screenshots/settings.png" alt="Settings" width="420"> |
 
 ## Troubleshooting
 
-* **No execution method found:** make sure PServer is available or that your root manager provides `su`, then run detection again from **Settings → Execution**.
-* **No profile controls over games:** allow **Overlay access**.
-* **An app doesn't switch profiles:** check its assignment in **Apps**, the execution method, and **Notifications**.
-* **App automation needs attention:** app detection lost its connection to PServer or root. ClusterTune retries on its own; if this keeps happening, check the execution method and Android's background restrictions for ClusterTune.
-* **Auto Tune stops while a game is open:** check its status card. Some firmware doesn't expose the frame statistics or GPU readings Auto Tune needs.
+* **"No execution method found":** check that your device has PServer, or that your root manager grants `su` to ClusterTune. Then tap **Auto detect** in **Settings → Execution**.
+* **The controls don't appear over games:** allow **Overlay access** in **Settings → Permissions & access**.
+* **A game doesn't switch profiles:** check its assignment in **Apps**, and make sure notifications for ClusterTune are allowed.
+* **"App automation needs attention":** ClusterTune lost its connection for detecting apps. It retries on its own. If the message keeps coming back, check **Settings → Execution** and your device's battery or background restrictions for ClusterTune.
+* **Auto Tune stops while a game is open:** check its status card. Some firmware doesn't provide the frame-rate or GPU readings Auto Tune needs.
+* **Clocks look wrong in a performance overlay:** see the AYN Thor note above, and compare with CPU-Z.
 
-For help, open a [GitHub issue](https://github.com/AurelioB/ClusterTune/issues) with your device model, Android version, and execution method. **History → Share** exports recent profile changes, connection events, and errors as a text file you can attach. Please leave out private data.
+Still stuck? Open a [GitHub issue](https://github.com/AurelioB/ClusterTune/issues) with your device model, Android version, and whether you use PServer or root. **History → Share** creates a text file of recent changes and errors that you can attach. Please leave out private data.
 
-[How ClusterTune works](https://github.com/AurelioB/ClusterTune/wiki/How-It-Works) explains app detection, minimum-frequency protection, and what runs in the background.
+Curious about what happens behind the scenes? [How ClusterTune works](https://github.com/AurelioB/ClusterTune/wiki/How-It-Works).
 
-## Build and test
+## License and credits
 
-Gradle provisions JDK 21 for its daemon; you need Android SDK 34. The app compiles to Java 17 bytecode.
+ClusterTune is free and open source under the [MIT License](LICENSE). Version 1.4.0 and earlier were released under GPLv2 and keep that license. Third-party components and earlier contributions are credited in the [third-party notices](THIRD_PARTY_NOTICES).
 
-```bash
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-./gradlew :app:connectedDebugAndroidTest   # device tests; CI runs them on an API 31 emulator
-```
-
-The debug APK is written to `app/build/outputs/apk/debug/`.
-
-| Module | Contents |
-| --- | --- |
-| `app` | ClusterTune |
-| `api-contract` | The external API's dependency-free Java contract |
-| `test-apps` | [Letter apps and an API test client](test-apps/README.md) for repeatable app-switching, dual-screen, and API tests; not part of ClusterTune |
-
-## License and attribution
-
-ClusterTune is distributed under the [MIT License](LICENSE). Third-party libraries,
-the bundled Material Symbols font, and the Gradle wrapper retain their own licenses;
-see [third-party notices](THIRD_PARTY_NOTICES). License texts and notices are also
-included in the APK under `assets/licenses/`. Dependency notice resources, when
-supplied, are retained in `META-INF/`.
-
-Earlier revisions were distributed under GPLv2 and used RootExec code from
-[O2P Tweaks](https://github.com/FeralAI/o2ptweaks.app) by FeralAI, originally from
-[jdsp4rp5](https://github.com/kokoko3k/jdsp4rp5.app) by kokoko3k. That implementation
-has been replaced with a launch-only PServer client using the documented
-[firmware protocol](docs/execution-methods-plan.md#pserver-protocol-and-implementation-provenance).
-The license change applies to this revision onward; earlier releases and historical
-source revisions retain their original licensing.
-
-Thanks to [Mau0x80](https://github.com/Mau0x80) for contributing and testing the
-QCS8550 Small Underclock frequency values.
+Thanks to [Mau0x80](https://github.com/Mau0x80) for contributing and testing the QCS8550 Small Underclock frequency values.
 
 The project was inspired by the [Odin 3 CPU Underclock](https://github.com/TheOldTaylor/Odin3-CPU-Underclock) scripts and the original idea shared by Reddit users [u/twoohfive205](https://www.reddit.com/user/twoohfive205/) and [u/JoaozaoS](https://www.reddit.com/user/JoaozaoS/).
 
-Unless explicitly stated otherwise, contributions submitted for inclusion in
-ClusterTune are offered under the project's MIT License. Preserve the license and
-attribution of any third-party material included in a contribution.
+Want to build ClusterTune or contribute? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## AI assistance disclosure
 
