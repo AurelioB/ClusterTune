@@ -29,9 +29,7 @@ Many games don't need the full speed of a handheld's processor. Lowering the lim
 * **Switch automatically:** a profile for each game, a separate profile while the screen is off, and your last profile restored after a reboot.
 * **Change profiles mid-game** from a Quick Settings tile or by swiping in from the left edge.
 * **Try Auto Tune** (experimental): give a game a target frame rate, and ClusterTune keeps its clocks as low as that allows.
-* **Check History** to see when profiles changed and why.
 * **Automate it** with Tasker, MacroDroid, Automate, or ADB commands.
-* **Back up and share** profiles with import and export.
 
 ## Does it work on my device?
 
@@ -47,7 +45,7 @@ Ready-made Small, Medium, and Large Underclock profiles are included for:
 | Device | Processor |
 | --- | --- |
 | AYN Thor | QCS8550 (Snapdragon 8 Gen 2) |
-| AYN Odin 3 | CQ8725S |
+| AYN Odin 3 | CQ8725S (Snapdragon 8 Elite) |
 | Retroid Pocket Duo | CQ7790S |
 
 Other devices with the same processor usually get them too. On any other device, start from **Stock** and create your own profiles.
